@@ -508,7 +508,7 @@ service cloud.firestore {
           'uid', 'text', 'dateTime', 'completed', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'text', 'dateTime', 'completed', 'createdAt', 'updatedAt'
+          'uid', 'text', 'dateTime', 'completed', 'notifyBeforeMinutes', 'createdAt', 'updatedAt'
         ])
         && data.uid is string
         && data.uid == userId
@@ -520,6 +520,7 @@ service cloud.firestore {
         && data.dateTime is string
         && data.dateTime.size() <= 32
         && data.completed is bool
+        && (!('notifyBeforeMinutes' in data) || (data.notifyBeforeMinutes is int && data.notifyBeforeMinutes >= 0 && data.notifyBeforeMinutes <= 10080))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -788,7 +789,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'text', 'dateTime', 'completed', 'updatedAt'
+            'text', 'dateTime', 'completed', 'notifyBeforeMinutes', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
       }

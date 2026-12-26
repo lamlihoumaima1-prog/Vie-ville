@@ -366,4 +366,5 @@ export interface UserReminder {
   dateTime: string;
   completed: boolean;
   createdAtMs: number;
+  notifyBeforeMinutes?: number;
 }

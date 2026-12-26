@@ -314,6 +314,20 @@ export interface Translations {
   remindersMarkDoneLabel: string;
   remindersDuePrefix: string;
   remindersSavedToast: string;
+  remindersAdvanceNoticeLabel: string;
+  remindersAdvanceExact: string;
+  remindersAdvance15m: string;
+  remindersAdvance30m: string;
+  remindersAdvance1h: string;
+  remindersAdvance2h: string;
+  remindersAdvance1d: string;
+  remindersTestAlarmBtn: string;
+  remindersAlarmActiveTitle: string;
+  remindersStopAlarmBtn: string;
+  remindersSnooze5mBtn: string;
+  remindersEnableNotifBtn: string;
+  remindersNotifEnabledBadge: string;
+  remindersBadgeAdvanceNotice: string;
   cityAdminsButton: string;
   cityAdminsTitle: string;
   cityAdminsFilterPlaceholder: string;
@@ -764,6 +778,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     remindersMarkDoneLabel: 'Marquer comme fait',
     remindersDuePrefix: 'Rappel :',
     remindersSavedToast: 'Rappel enregistré.',
+    remindersAdvanceNoticeLabel: 'Moment de l’alerte (sonnerie & message)',
+    remindersAdvanceExact: 'À l’heure exacte du rendez-vous',
+    remindersAdvance15m: '15 minutes avant le rendez-vous',
+    remindersAdvance30m: '30 minutes avant (une demi-heure)',
+    remindersAdvance1h: '1 heure avant le rendez-vous',
+    remindersAdvance2h: '2 heures avant le rendez-vous',
+    remindersAdvance1d: '1 jour avant (24 heures)',
+    remindersTestAlarmBtn: 'Tester la sonnerie du téléphone',
+    remindersAlarmActiveTitle: '⏰ Rendez-vous imminent !',
+    remindersStopAlarmBtn: 'Arrêter la sonnerie',
+    remindersSnooze5mBtn: 'Rappeler dans 5 min',
+    remindersEnableNotifBtn: 'Activer la sonnerie & notifications',
+    remindersNotifEnabledBadge: 'Notifications & sonnerie actives ✓',
+    remindersBadgeAdvanceNotice: 'Alerte :',
     cityAdminsButton: 'Administrations',
     cityAdminsTitle: 'Administrations & adresses',
     cityAdminsFilterPlaceholder: 'Filtrer (mairie, police, CAF...)',
@@ -1213,6 +1241,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     remindersMarkDoneLabel: 'تحديد كمنجز',
     remindersDuePrefix: 'تذكير:',
     remindersSavedToast: 'تم حفظ التذكير.',
+    remindersAdvanceNoticeLabel: 'وقت رنين الهاتف وإرسال التنبيه',
+    remindersAdvanceExact: 'في نفس وقت الموعد بالضبط (0 دقيقة)',
+    remindersAdvance15m: 'قبل الموعد بـ 15 دقيقة',
+    remindersAdvance30m: 'قبل الموعد بنصف ساعة (30 دقيقة)',
+    remindersAdvance1h: 'قبل الموعد بساعة واحدة (60 دقيقة)',
+    remindersAdvance2h: 'قبل الموعد بساعتين',
+    remindersAdvance1d: 'قبل الموعد بيوم واحد (24 ساعة)',
+    remindersTestAlarmBtn: 'تجربة رنين الهاتف والمنبّه',
+    remindersAlarmActiveTitle: '⏰ اقترب موعدك الآن!',
+    remindersStopAlarmBtn: 'إيقاف الرنين',
+    remindersSnooze5mBtn: 'تذكير بعد 5 دقائق (غفوة)',
+    remindersEnableNotifBtn: 'تفعيل رنين وإشعارات الهاتف',
+    remindersNotifEnabledBadge: 'رنين وإشعارات الهاتف مفعّلة ✓',
+    remindersBadgeAdvanceNotice: 'تنبيه مسبق:',
     cityAdminsButton: 'إدارات المدينة',
     cityAdminsTitle: 'أسماء إدارات المدينة وعناوينها',
     cityAdminsFilterPlaceholder: 'تصفية (بلدية، شرطة، بريد...)',
@@ -1661,6 +1703,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     remindersMarkDoneLabel: 'Mark done',
     remindersDuePrefix: 'Reminder:',
     remindersSavedToast: 'Reminder saved.',
+    remindersAdvanceNoticeLabel: 'Alert & Ring Time (before appointment)',
+    remindersAdvanceExact: 'At exact appointment time (0 min)',
+    remindersAdvance15m: '15 minutes before appointment',
+    remindersAdvance30m: '30 minutes before (half an hour)',
+    remindersAdvance1h: '1 hour before appointment',
+    remindersAdvance2h: '2 hours before appointment',
+    remindersAdvance1d: '1 day before (24 hours)',
+    remindersTestAlarmBtn: 'Test phone ringtone',
+    remindersAlarmActiveTitle: '⏰ Upcoming Appointment Now!',
+    remindersStopAlarmBtn: 'Stop Ringing',
+    remindersSnooze5mBtn: 'Snooze 5 min',
+    remindersEnableNotifBtn: 'Enable phone ring & notifications',
+    remindersNotifEnabledBadge: 'Phone ring & notifications active ✓',
+    remindersBadgeAdvanceNotice: 'Advance alert:',
     cityAdminsButton: 'City offices',
     cityAdminsTitle: 'City administrations & addresses',
     cityAdminsFilterPlaceholder: 'Filter (city hall, police...)',

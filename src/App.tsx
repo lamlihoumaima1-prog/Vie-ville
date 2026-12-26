@@ -80,6 +80,14 @@ import { PostComposer } from './components/PostComposer';
 import { PostFeedCard } from './components/PostFeedCard';
 import { ReportPostModal } from './components/ReportPostModal';
 import { RemindersModal, speakReminderText } from './components/RemindersModal';
+import { AppointmentAlarmModal } from './components/AppointmentAlarmModal';
+import {
+  formatAlertNotificationBody,
+  playAppointmentAlarm,
+  sendAppointmentNotification,
+  stopAppointmentAlarm,
+  vibratePhone,
+} from './utils/appointmentAlarm';
 import { CityAdminsModal } from './components/CityAdminsModal';
 import { EmergencyModal } from './components/EmergencyModal';
 import { HelpNumbersModal } from './components/HelpNumbersModal';
@@ -241,6 +249,7 @@ function AmigoLocalApp({
   const [searchTerm, setSearchTerm] = useState('');
   const [reminders, setReminders] = useState<UserReminder[]>([]);
   const [remindersModalOpen, setRemindersModalOpen] = useState(false);
+  const [activeAlarmReminder, setActiveAlarmReminder] = useState<UserReminder | null>(null);
   const [cityAdminsModalOpen, setCityAdminsModalOpen] = useState(false);
   const [helpNumbersModalOpen, setHelpNumbersModalOpen] = useState(false);
   const [utilityRatesModalOpen, setUtilityRatesModalOpen] = useState(false);
@@ -815,6 +824,7 @@ function AmigoLocalApp({
             text: String(data.text ?? ''),
             dateTime: String(data.dateTime ?? ''),
             completed: Boolean(data.completed),
+            notifyBeforeMinutes: typeof data.notifyBeforeMinutes === 'number' ? Number(data.notifyBeforeMinutes) : 0,
             createdAtMs,
           };
         });
@@ -891,24 +901,52 @@ function AmigoLocalApp({
     };
   }, [authUser]);
 
-  // In-app due reminder alert (toast + voice readout) with zero extra Firestore reads
+  // In-app due reminder alert (ringing alarm + vibration + system notification + voice readout)
   useEffect(() => {
     if (reminders.length === 0) return;
     const checkDue = () => {
       const now = Date.now();
       for (const item of reminders) {
         if (item.completed || !item.dateTime) continue;
-        if (notifiedRemindersRef.current.has(item.id)) continue;
+        const advanceMin = item.notifyBeforeMinutes ?? 0;
         const dueMs = new Date(item.dateTime).getTime();
-        if (!Number.isNaN(dueMs) && dueMs <= now && now - dueMs < 24 * 60 * 60 * 1000) {
-          notifiedRemindersRef.current.add(item.id);
-          showToast('ok', `${t.remindersDuePrefix} ${item.text}`);
-          speakReminderText(item.text, lang);
+        if (Number.isNaN(dueMs)) continue;
+        const triggerMs = dueMs - advanceMin * 60 * 1000;
+        const alertKey = `${item.id}_${triggerMs}`;
+
+        if (notifiedRemindersRef.current.has(alertKey)) continue;
+
+        // Trigger alarm when now is within the trigger window (up to 24 hours after trigger time)
+        if (triggerMs <= now && now - triggerMs < 24 * 60 * 60 * 1000) {
+          notifiedRemindersRef.current.add(alertKey);
+
+          // 1. Play ringing alarm chime
+          playAppointmentAlarm();
+
+          // 2. Vibrate phone
+          vibratePhone();
+
+          // 3. Send system notification banner to phone/browser
+          const notifBody = formatAlertNotificationBody(item, lang);
+          sendAppointmentNotification(
+            lang === 'ar' ? '⏰ تذكير بموعدك القادم' : '⏰ Rappel de rendez-vous',
+            notifBody,
+            item.id
+          );
+
+          // 4. Voice announcement readout
+          speakReminderText(notifBody, lang);
+
+          // 5. In-app toast banner
+          showToast('ok', `${t.remindersDuePrefix} ${notifBody}`);
+
+          // 6. Show interactive in-app ringing alarm modal with Stop & Snooze buttons
+          setActiveAlarmReminder(item);
         }
       }
     };
     checkDue();
-    const timer = window.setInterval(checkDue, 30000);
+    const timer = window.setInterval(checkDue, 10000);
     return () => window.clearInterval(timer);
   }, [reminders, lang, t.remindersDuePrefix]);
 
@@ -1645,7 +1683,7 @@ function AmigoLocalApp({
     setRemindersModalOpen(true);
   };
 
-  const handleAddReminder = async (text: string, dateTime: string) => {
+  const handleAddReminder = async (text: string, dateTime: string, notifyBeforeMinutes = 0) => {
     if (!authUser) return;
     const reminderId = makeSafeId('rem');
     const path = `users/${authUser.uid}/reminders/${reminderId}`;
@@ -1655,6 +1693,7 @@ function AmigoLocalApp({
         text: text.trim().slice(0, FIELD_LIMITS.reminderTextMax),
         dateTime: dateTime.slice(0, FIELD_LIMITS.reminderDateTimeMax),
         completed: false,
+        notifyBeforeMinutes: Math.max(0, Math.min(10080, notifyBeforeMinutes)),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1664,6 +1703,29 @@ function AmigoLocalApp({
       handleFirestoreError(error, OperationType.CREATE, path);
       throw error;
     }
+  };
+
+  const handleSnoozeReminder = (item: UserReminder, minutes = 5) => {
+    stopAppointmentAlarm();
+    setActiveAlarmReminder(null);
+    showToast(
+      'ok',
+      lang === 'ar'
+        ? `تم تأجيل المنبّه لمدة ${minutes} دقائق`
+        : `Rappel reporté de ${minutes} minutes`
+    );
+    window.setTimeout(() => {
+      playAppointmentAlarm();
+      vibratePhone();
+      const notifBody = formatAlertNotificationBody(item, lang);
+      sendAppointmentNotification(
+        lang === 'ar' ? '⏰ تذكير بموعدك القادم' : '⏰ Rappel de rendez-vous',
+        notifBody,
+        item.id
+      );
+      speakReminderText(notifBody, lang);
+      setActiveAlarmReminder(item);
+    }, minutes * 60 * 1000);
   };
 
   const handleToggleReminderDone = async (item: UserReminder) => {
@@ -2488,6 +2550,25 @@ function AmigoLocalApp({
           onAdd={handleAddReminder}
           onToggleDone={handleToggleReminderDone}
           onDelete={handleDeleteReminder}
+        />
+      )}
+
+      {/* Ringing Phone Alarm Modal Dialog */}
+      {activeAlarmReminder && (
+        <AppointmentAlarmModal
+          t={t}
+          lang={lang}
+          reminder={activeAlarmReminder}
+          onDismiss={() => {
+            stopAppointmentAlarm();
+            setActiveAlarmReminder(null);
+          }}
+          onSnooze={handleSnoozeReminder}
+          onOpenRemindersList={() => {
+            stopAppointmentAlarm();
+            setActiveAlarmReminder(null);
+            setRemindersModalOpen(true);
+          }}
         />
       )}
 

@@ -2142,25 +2142,25 @@ export function SmartGuardGate({
         dir={isRtl ? "rtl" : "ltr"}
         className={`fixed bottom-4 ${isRtl ? "right-3" : "left-3"} z-40 max-w-[calc(100vw-4.5rem)]`}
       >
-        {config.enabled ? (
-          <div
-            className={`grid grid-cols-4 items-stretch rounded-xl overflow-hidden border border-slate-700 bg-slate-900 shadow-lg divide-x ${
-              isRtl ? "divide-x-reverse" : ""
-            } divide-slate-700`}
+        <div
+          className={`grid grid-cols-4 items-stretch rounded-xl overflow-hidden border border-slate-700 bg-slate-900 shadow-lg divide-x ${
+            isRtl ? "divide-x-reverse" : ""
+          } divide-slate-700`}
+        >
+          <button
+            type="button"
+            onClick={lockNow}
+            title={tx.lockApp}
+            aria-label={tx.lockApp}
+            className="px-2 sm:px-2.5 h-10 bg-slate-900 hover:bg-slate-800 text-amber-300 text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
           >
-            <button
-              type="button"
-              onClick={lockNow}
-              title={tx.lockApp}
-              aria-label={tx.lockApp}
-              className="px-2 sm:px-2.5 h-10 bg-slate-900 hover:bg-slate-800 text-amber-300 text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>{tx.slotLock}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span>{tx.slotLock}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (config.enabled) {
                 if (unlockMode === "lock_2min") {
                   setMsg(null);
                   resetYoungBoxes();
@@ -2170,85 +2170,66 @@ export function SmartGuardGate({
                 } else {
                   setUnlockPersistenceMode("lock_2min");
                 }
-              }}
-              title={unlockMode === "lock_2min" ? tx.keepOpenOption : tx.lockAfter2MinOption}
-              aria-label={unlockMode === "lock_2min" ? tx.lockAfter2MinOption : tx.keepOpenOption}
-              className={`px-2 sm:px-2.5 h-10 text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
-                unlockMode === "lock_2min"
-                  ? "bg-amber-600 hover:bg-amber-500 text-white"
-                  : "bg-slate-800 hover:bg-slate-700 text-emerald-300"
-              }`}
-            >
-              {unlockMode === "lock_2min" ? (
-                <>
-                  <Timer className="w-3.5 h-3.5 shrink-0" />
-                  <span className="font-mono">
-                    {formatCountdownMmSs(autoLockRemaining ?? 120)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Unlock className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tx.slotOpen}</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMsg(null);
-                resetYoungBoxes();
-                setShieldPurpose("open_settings");
-                setWizardStep("guard_shield");
-                setPanelOpen(true);
-              }}
-              title={tx.guardTitle}
-              aria-label={tx.guardTitle}
-              className="px-2 sm:px-2.5 h-10 bg-emerald-700 hover:bg-emerald-600 text-white text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>{tx.slotGuard}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDisableGuard}
-              title={tx.disableGuard}
-              aria-label={tx.disableGuard}
-              className="px-2 sm:px-2.5 h-10 bg-rose-700 hover:bg-rose-600 text-white text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <Unlock className="w-3.5 h-3.5 shrink-0" />
-              <span>{lang === "ar" ? "ديزاكتيفي" : "Désactiver"}</span>
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
+              } else {
                 setMsg(null);
                 resetYoungBoxes();
                 setWizardStep("choice");
                 setPanelOpen(true);
-              }}
-              title={tx.guardTitle}
-              aria-label={tx.guardTitle}
-              className="px-3 h-10 rounded-xl shadow-lg border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer bg-red-600 hover:bg-red-700 text-white border-red-800/50 transition-colors"
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>{lang === "ar" ? "حارس" : tx.slotGuard}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDisableGuard}
-              title={tx.declineGuardBtn}
-              aria-label={tx.declineGuardBtn}
-              className="px-3 h-10 rounded-xl shadow-lg border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700 transition-colors whitespace-nowrap"
-            >
-              <Unlock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-              <span>{lang === "ar" ? "عدم استخدام الحارس" : tx.declineGuardBtn}</span>
-            </button>
-          </div>
-        )}
+              }
+            }}
+            title={config.enabled && unlockMode === "lock_2min" ? tx.keepOpenOption : tx.lockAfter2MinOption}
+            aria-label={config.enabled && unlockMode === "lock_2min" ? tx.lockAfter2MinOption : tx.keepOpenOption}
+            className={`px-2 sm:px-2.5 h-10 text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+              config.enabled && unlockMode === "lock_2min"
+                ? "bg-amber-600 hover:bg-amber-500 text-white"
+                : "bg-slate-800 hover:bg-slate-700 text-emerald-300"
+            }`}
+          >
+            {config.enabled && unlockMode === "lock_2min" ? (
+              <>
+                <Timer className="w-3.5 h-3.5 shrink-0" />
+                <span className="font-mono">
+                  {formatCountdownMmSs(autoLockRemaining ?? 120)}
+                </span>
+              </>
+            ) : (
+              <>
+                <Unlock className="w-3.5 h-3.5 shrink-0" />
+                <span>{tx.slotOpen}</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMsg(null);
+              resetYoungBoxes();
+              if (config.enabled) {
+                setShieldPurpose("open_settings");
+                setWizardStep("guard_shield");
+              } else {
+                setWizardStep("choice");
+              }
+              setPanelOpen(true);
+            }}
+            title={tx.guardTitle}
+            aria-label={tx.guardTitle}
+            className="px-2 sm:px-2.5 h-10 bg-emerald-700 hover:bg-emerald-600 text-white text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>{tx.slotGuard}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDisableGuard}
+            title={lang === "ar" ? "ديزاكتيفي" : "Désactiver"}
+            aria-label={lang === "ar" ? "ديزاكتيفي" : "Désactiver"}
+            className="px-2 sm:px-2.5 h-10 bg-rose-700 hover:bg-rose-600 text-white text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+          >
+            <Unlock className="w-3.5 h-3.5 shrink-0" />
+            <span>{lang === "ar" ? "ديزاكتيفي" : "Désactiver"}</span>
+          </button>
+        </div>
       </div>
 
       {panelOpen && (
