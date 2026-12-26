@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f4f6f8;
+    color: #0f172a;
+  }
+
+  html[dir="rtl"] {
+    font-family: "Cairo", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  html[dir="rtl"] h1,
+  html[dir="rtl"] h2,
+  html[dir="rtl"] h3,
+  html[dir="rtl"] h4 {
+    font-family: "Cairo", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.bg-marble-blue {
+  background-color: #dbeafe;
+  background-image:
+    linear-gradient(118deg, rgba(255, 255, 255, 0.72) 0%, rgba(191, 219, 254, 0.15) 28%, rgba(255, 255, 255, 0.55) 31%, rgba(147, 197, 253, 0.25) 54%, rgba(255, 255, 255, 0.65) 57%, rgba(96, 165, 250, 0.22) 82%, rgba(239, 246, 255, 0.75) 100%),
+    linear-gradient(42deg, rgba(59, 130, 246, 0.18) 0%, rgba(239, 246, 255, 0.45) 38%, rgba(255, 255, 255, 0.78) 41%, rgba(147, 197, 253, 0.28) 68%, rgba(255, 255, 255, 0.4) 72%, rgba(96, 165, 250, 0.2) 100%),
+    radial-gradient(ellipse at 20% 50%, rgba(255, 255, 255, 0.65) 0%, transparent 55%),
+    radial-gradient(ellipse at 78% 40%, rgba(59, 130, 246, 0.18) 0%, transparent 50%);
+}

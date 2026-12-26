@@ -1,0 +1,928 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isOwnerAdmin() {
+      return isVerified() && request.auth.token.email == 'elbyadi@hotmail.com';
+    }
+
+    function hasAllowlistRole(role) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/officialAdmins/$(request.auth.uid))
+        && (
+          get(/databases/$(database)/documents/officialAdmins/$(request.auth.uid)).data.get('role', 'mairie') == role
+          || get(/databases/$(database)/documents/officialAdmins/$(request.auth.uid)).data.get('role', '') == 'all'
+        );
+    }
+
+    function isMairieAdmin() {
+      return isOwnerAdmin()
+        || hasAllowlistRole('mairie')
+        || (
+          isVerified()
+          && request.auth.token.email is string
+          && request.auth.token.email.matches('^.+@(mairie-[a-z0-9\\-]+\\.fr|[a-z0-9\\-]+\\.gouv\\.fr|[a-z0-9\\-]+\\.gov(\\.[a-z]{2})?|[a-z0-9\\-]+\\.gov\\.ma)$')
+        );
+    }
+
+    function isSchoolDirector() {
+      return isOwnerAdmin()
+        || hasAllowlistRole('school')
+        || (
+          isVerified()
+          && request.auth.token.email is string
+          && request.auth.token.email.matches('^.+@(ac-[a-z0-9\\-]+\\.fr|education\\.gouv\\.fr|education\\.gov\\.ma|ecole-[a-z0-9\\-]+\\.fr|[a-z0-9\\-]+\\.edu(\\.[a-z]{2})?)$')
+        );
+    }
+
+    function isPharmacy() {
+      return isOwnerAdmin()
+        || hasAllowlistRole('pharmacy')
+        || (
+          isVerified()
+          && request.auth.token.email is string
+          && request.auth.token.email.matches('^.+@(ordre\\.pharmacien\\.fr|pharmacien\\.fr|pharmacie-[a-z0-9\\-]+\\.fr)$')
+        );
+    }
+
+    function isDoctor() {
+      return isOwnerAdmin()
+        || hasAllowlistRole('doctor')
+        || (
+          isVerified()
+          && request.auth.token.email is string
+          && request.auth.token.email.matches('^.+@(ordre-medecins\\.fr|medecin\\.fr|docteur-[a-z0-9\\-]+\\.fr|cabinet-[a-z0-9\\-]+\\.fr)$')
+        );
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.size() == 10
+        && dateKey.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function pad2(n) {
+      return n < 10 ? '0' + string(n) : string(n);
+    }
+
+    function todayKey() {
+      return string(request.time.year()) + '-' + pad2(request.time.month()) + '-' + pad2(request.time.day());
+    }
+
+    function isCivilPost(data) {
+      return data.siret == '' && data.isOfficialVerified == false;
+    }
+
+    function isResidentOfPost(data) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(userPath)
+        && get(userPath).data.country is string
+        && get(userPath).data.city is string
+        && get(userPath).data.city != ''
+        && get(userPath).data.city != '__ALL_CITIES__'
+        && get(userPath).data.country == data.country
+        && get(userPath).data.city == data.city;
+    }
+
+    function isAllowlistedRegionAdmin(data) {
+      let adminPath = /databases/$(database)/documents/officialAdmins/$(request.auth.uid);
+      return exists(adminPath)
+        && get(adminPath).data.get('role', 'mairie') in ['mairie', 'all']
+        && (
+          get(adminPath).data.get('country', '') == ''
+          || get(adminPath).data.get('country', '') == data.country
+        )
+        && (
+          get(adminPath).data.get('region', '') == ''
+          || get(adminPath).data.get('region', '') == '__ALL_REGIONS__'
+          || get(adminPath).data.get('region', '') == data.region
+        );
+    }
+
+    function isRegionControllingAdmin(data) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isOwnerAdmin()
+        || isAllowlistedRegionAdmin(data)
+        || (
+          isMairieAdmin()
+          && exists(userPath)
+          && get(userPath).data.country == data.country
+          && get(userPath).data.region == data.region
+          && get(userPath).data.region != ''
+          && get(userPath).data.region != '__ALL_REGIONS__'
+        );
+    }
+
+    function canPublishInTargetLocation(data) {
+      return isResidentOfPost(data) || isRegionControllingAdmin(data);
+    }
+
+    function hasValidCivilQuotaAfterCreate(userId, postId) {
+      let quotaPath = /databases/$(database)/documents/users/$(userId)/dailyQuotas/$(todayKey());
+      return existsAfter(quotaPath)
+        && getAfter(quotaPath).data.civilPostCount is int
+        && getAfter(quotaPath).data.civilPostCount >= 1
+        && getAfter(quotaPath).data.civilPostCount <= 2
+        && getAfter(quotaPath).data.lastPostId == postId
+        && getAfter(quotaPath).data.updatedAt == request.time
+        && (
+          (!exists(quotaPath) && getAfter(quotaPath).data.civilPostCount == 1)
+          || (exists(quotaPath) && getAfter(quotaPath).data.civilPostCount == get(quotaPath).data.civilPostCount + 1)
+        );
+    }
+
+    function isValidOptionalPhone(phone) {
+      return phone is string
+        && phone.size() <= 24
+        && phone.matches('^$|^[0-9+\\s().\\-]{6,24}$');
+    }
+
+    function isValidRequiredPhone(phone) {
+      return phone is string
+        && phone.size() >= 6
+        && phone.size() <= 24
+        && phone.matches('^[0-9+\\s().\\-]{6,24}$');
+    }
+
+    function isValidCategory(category) {
+      return category is string
+        && category.size() <= 68
+        && category.matches('^(news|reels|admin|health|doctor|schools|family|help|alerts|incidents|immobilier_civil|classifieds_civil|artisans|promos|shops|jobs|classifieds|immobilier_pro|custom_[a-zA-Z0-9_\\-]{3,60})$');
+    }
+
+    function isValidSiretField(data) {
+      return data.siret is string
+        && data.siret.size() <= 30
+        && (
+          (data.category == 'admin' && data.siret.matches('^[0-9]{14}$'))
+          || (
+            data.category in ['schools', 'health', 'doctor']
+            && (
+              (data.isOfficialVerified == false && data.siret == '')
+              || data.siret.matches('^[0-9]{14}$')
+            )
+          )
+          || (
+            !(data.category in ['admin', 'schools', 'health', 'doctor'])
+            && (
+              data.siret == ''
+              || (data.country == 'France' && data.siret.matches('^[0-9]{14}$'))
+              || (data.country != 'France' && data.siret.size() >= 6 && data.siret.matches('^[A-Za-z0-9\\-\\s]{6,30}$'))
+            )
+          )
+        );
+    }
+
+    function isValidOfficialStatus(data) {
+      return data.officialAgency is string
+        && data.officialAgency.size() <= 80
+        && data.isOfficialVerified is bool
+        && (
+          (data.category == 'admin' && data.isOfficialVerified == true && data.officialAgency.size() >= 2 && isMairieAdmin())
+          || (data.category in ['schools', 'health', 'doctor'] && data.isOfficialVerified == false && data.officialAgency == '')
+          || (data.category == 'schools' && data.isOfficialVerified == true && data.officialAgency.size() >= 2 && isSchoolDirector())
+          || (
+            data.category == 'health'
+            && data.isOfficialVerified == true
+            && data.officialAgency.size() >= 2
+            && (
+              (isPharmacy() && data.officialAgency.matches('^(Pharmacie|صيدلية|Pharmacy).*'))
+              || (isDoctor() && data.officialAgency.matches('^(Dr\\.?|Médecin|Docteur|طبيب|Doctor).*'))
+            )
+          )
+          || (
+            data.category == 'doctor'
+            && data.isOfficialVerified == true
+            && data.officialAgency.size() >= 2
+            && isDoctor()
+            && data.officialAgency.matches('^(Dr\\.?|Médecin|Docteur|طبيب|Doctor).*')
+          )
+          || (!(data.category in ['admin', 'schools', 'health', 'doctor']) && data.isOfficialVerified == false)
+        );
+    }
+
+    function isValidPostDomain(domain) {
+      return domain is string && domain in [
+        '',
+        'work',
+        'sale',
+        'commerce',
+        'housing',
+        'health',
+        'admin',
+        'help',
+        'travel'
+      ];
+    }
+
+    function isValidContactMethod(method) {
+      return method is string && method in [
+        '',
+        'call',
+        'whatsapp',
+        'sms',
+        'both'
+      ];
+    }
+
+    function isValidOptionalEmail(email) {
+      return email is string
+        && email.size() <= 120
+        && (email == '' || email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'));
+    }
+
+    function isValidContactChannels(channels) {
+      return channels is string
+        && channels.size() <= 60
+        && channels.matches('^[a-z,]*$');
+    }
+
+    function isValidContactCode(code) {
+      return code is string
+        && code.size() <= 16
+        && code.matches('^$|^[A-Z0-9\\-]{4,16}$');
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll([
+          'postId',
+          'postTitle',
+          'contactCode',
+          'recipientId',
+          'senderId',
+          'senderName',
+          'senderContact',
+          'preferredChannel',
+          'message',
+          'read',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'postId',
+          'postTitle',
+          'contactCode',
+          'recipientId',
+          'senderId',
+          'senderName',
+          'senderContact',
+          'preferredChannel',
+          'message',
+          'replyToInquiryId',
+          'read',
+          'createdAt'
+        ])
+        && isValidId(data.postId)
+        && data.postTitle is string && data.postTitle.size() >= 1 && data.postTitle.size() <= 120
+        && isValidContactCode(data.contactCode) && data.contactCode.size() >= 4
+        && isValidId(data.recipientId)
+        && isValidId(data.senderId)
+        && data.senderId == request.auth.uid
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80
+        && data.senderContact is string && data.senderContact.size() >= 3 && data.senderContact.size() <= 120
+        && data.preferredChannel is string && data.preferredChannel in ['phone', 'sms', 'whatsapp', 'email', 'app']
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && (!('replyToInquiryId' in data) || isValidId(data.replyToInquiryId))
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidImageUrl(url) {
+      return url is string
+        && url.size() <= 160000
+        && (
+          url == ''
+          || url.matches('^https://.+$')
+          || url.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function isValidVideoUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (
+          url == ''
+          || url.matches('^/api/media/[a-zA-Z0-9_\\-]+\\.(mp4|webm|mov|m4v|ogg)$')
+          || (
+            url.lower().matches('^https://[^\\s]+\\.(mp4|webm|mov|m4v|ogg)(\\?.*)?$')
+            && !url.lower().matches('^https://([a-z0-9\\-]+\\.)*(youtube\\.com|youtu\\.be|youtube-nocookie\\.com|tiktok\\.com|instagram\\.com|facebook\\.com|fb\\.watch|fb\\.com|vimeo\\.com|dailymotion\\.com|dai\\.ly|twitter\\.com|x\\.com|t\\.co|snapchat\\.com|twitch\\.tv)(/.*|\\?.*)?$')
+          )
+        );
+    }
+
+    function isVideoPost(data) {
+      return data.category == 'reels' || ('videoUrl' in data && data.videoUrl != '');
+    }
+
+    function isValidColorKey(colorKey) {
+      return colorKey is string && colorKey in [
+        'slate',
+        'emerald',
+        'blue',
+        'rose',
+        'mint',
+        'violet',
+        'teal',
+        'sky',
+        'coral',
+        'cyan',
+        'amber',
+        'orange',
+        'ochre',
+        'indigo'
+      ];
+    }
+
+    function isValidIconName(iconName) {
+      return iconName is string && iconName in [
+        'Newspaper',
+        'Landmark',
+        'Stethoscope',
+        'GraduationCap',
+        'Users',
+        'HandHeart',
+        'AlertTriangle',
+        'Wrench',
+        'Tag',
+        'Store',
+        'Briefcase',
+        'Megaphone',
+        'Heart',
+        'Car',
+        'Home',
+        'Utensils',
+        'Scissors',
+        'Calendar',
+        'Star',
+        'Shield',
+        'MapPin',
+        'BookOpen',
+        'ShoppingBag',
+        'Hammer'
+      ];
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'country', 'region', 'city', 'neighborhood', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'country', 'region', 'city', 'neighborhood', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 80
+        && data.country is string
+        && data.country.size() >= 2
+        && data.country.size() <= 60
+        && data.region is string
+        && data.region.size() >= 1
+        && data.region.size() <= 80
+        && data.region != '__ALL_REGIONS__'
+        && data.city is string
+        && data.city.size() >= 1
+        && data.city.size() <= 80
+        && data.city != '__ALL_CITIES__'
+        && data.neighborhood is string
+        && data.neighborhood.size() >= 1
+        && data.neighborhood.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'phone', 'email', 'postalAddress', 'preferredLang', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'fullName',
+          'firstName',
+          'lastName',
+          'phone',
+          'email',
+          'postalAddress',
+          'simCardNumber',
+          'phoneVerifyCode',
+          'netLineCode',
+          'deviceVerified',
+          'deviceSerial',
+          'networkId',
+          'geoVerified',
+          'pairedPhoneSerial',
+          'preferredLang',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.fullName.size() <= 80
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 40))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 40))
+        && isValidRequiredPhone(data.phone)
+        && data.email is string
+        && data.email.size() <= 120
+        && data.email == request.auth.token.email
+        && data.postalAddress is string
+        && data.postalAddress.size() >= 3
+        && data.postalAddress.size() <= 140
+        && (!('simCardNumber' in data) || (data.simCardNumber is string && data.simCardNumber.size() >= 6 && data.simCardNumber.size() <= 30 && data.simCardNumber.matches('^[A-Za-z0-9\\-\\s]{6,30}$')))
+        && (!('phoneVerifyCode' in data) || (data.phoneVerifyCode is string && data.phoneVerifyCode.size() >= 4 && data.phoneVerifyCode.size() <= 16 && data.phoneVerifyCode.matches('^[A-Za-z0-9\\-]+$')))
+        && (!('netLineCode' in data) || (data.netLineCode is string && data.netLineCode.size() >= 4 && data.netLineCode.size() <= 30 && data.netLineCode.matches('^[A-Za-z0-9\\-\\s/]+$')))
+        && (!('deviceVerified' in data) || data.deviceVerified is bool)
+        && (!('deviceSerial' in data) || (data.deviceSerial is string && data.deviceSerial.size() <= 64))
+        && (!('networkId' in data) || (data.networkId is string && data.networkId.size() <= 64))
+        && (!('geoVerified' in data) || data.geoVerified is bool)
+        && (!('pairedPhoneSerial' in data) || (data.pairedPhoneSerial is string && data.pairedPhoneSerial.size() <= 64))
+        && data.preferredLang is string
+        && data.preferredLang in ['fr', 'ar', 'en']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyQuota(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'uid', 'dateKey', 'civilPostCount', 'lastPostId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'dateKey', 'civilPostCount', 'lastPostId', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.dateKey is string
+        && data.dateKey == dateKey
+        && isValidDateKey(data.dateKey)
+        && data.civilPostCount is int
+        && data.civilPostCount >= 1
+        && data.civilPostCount <= 2
+        && data.lastPostId is string
+        && isValidId(data.lastPostId)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReminder(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'text', 'dateTime', 'completed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'text', 'dateTime', 'completed', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 240
+        && data.dateTime is string
+        && data.dateTime.size() <= 32
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'reporterId', 'postId', 'postTitle', 'authorId', 'reason', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterId', 'postId', 'postTitle', 'authorId', 'reason', 'details', 'createdAt'
+        ])
+        && data.reporterId is string
+        && data.reporterId == request.auth.uid
+        && isValidId(data.reporterId)
+        && data.postId is string
+        && isValidId(data.postId)
+        && data.postTitle is string
+        && data.postTitle.size() <= 120
+        && data.authorId is string
+        && isValidId(data.authorId)
+        && data.reason is string
+        && data.reason in ['illegal_violence', 'fraud_siret', 'minor_protection', 'other_violation']
+        && data.details is string
+        && data.details.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomCategory(data) {
+      return data.keys().hasAll([
+          'authorId', 'isPublic', 'column', 'label', 'colorKey', 'iconName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'isPublic', 'column', 'label', 'colorKey', 'iconName', 'createdAt', 'updatedAt'
+        ])
+        && data.authorId is string
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.column is string
+        && data.column in ['left', 'right']
+        && data.label is string
+        && data.label.size() >= 2
+        && data.label.size() <= 40
+        && isValidColorKey(data.colorKey)
+        && isValidIconName(data.iconName)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'authorId',
+          'authorName',
+          'contactPhone',
+          'isPublic',
+          'category',
+          'title',
+          'description',
+          'country',
+          'region',
+          'city',
+          'neighborhood',
+          'address',
+          'priceOrPromo',
+          'sourceLabel',
+          'siret',
+          'officialAgency',
+          'isOfficialVerified',
+          'imageUrl',
+          'taggedEntity',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId',
+          'authorName',
+          'contactPhone',
+          'isPublic',
+          'category',
+          'title',
+          'description',
+          'country',
+          'region',
+          'city',
+          'neighborhood',
+          'address',
+          'priceOrPromo',
+          'sourceLabel',
+          'siret',
+          'officialAgency',
+          'isOfficialVerified',
+          'imageUrl',
+          'videoUrl',
+          'taggedEntity',
+          'postDomain',
+          'contactMethod',
+          'contactEmail',
+          'contactChannels',
+          'contactCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.authorId is string
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.authorName is string
+        && data.authorName.size() >= 2
+        && data.authorName.size() <= 80
+        && isValidOptionalPhone(data.contactPhone)
+        && data.isPublic is bool
+        && data.isPublic == true
+        && isValidCategory(data.category)
+        && data.title is string
+        && data.title.size() >= 3
+        && data.title.size() <= 120
+        && data.description is string
+        && data.description.size() >= 5
+        && data.description.size() <= 1200
+        && data.country is string
+        && data.country.size() >= 2
+        && data.country.size() <= 60
+        && data.region is string
+        && data.region.size() >= 1
+        && data.region.size() <= 80
+        && data.region != '__ALL_REGIONS__'
+        && data.city is string
+        && data.city.size() >= 1
+        && data.city.size() <= 80
+        && data.city != '__ALL_CITIES__'
+        && data.neighborhood is string
+        && data.neighborhood.size() >= 1
+        && data.neighborhood.size() <= 80
+        && data.address is string
+        && data.address.size() <= 140
+        && data.priceOrPromo is string
+        && data.priceOrPromo.size() <= 60
+        && data.sourceLabel is string
+        && data.sourceLabel.size() <= 80
+        && isValidSiretField(data)
+        && isValidOfficialStatus(data)
+        && isValidImageUrl(data.imageUrl)
+        && (!('videoUrl' in data) || isValidVideoUrl(data.videoUrl))
+        && data.taggedEntity is string
+        && data.taggedEntity.size() <= 80
+        && (!('postDomain' in data) || isValidPostDomain(data.postDomain))
+        && (!('contactMethod' in data) || isValidContactMethod(data.contactMethod))
+        && (!('contactEmail' in data) || isValidOptionalEmail(data.contactEmail))
+        && (!('contactChannels' in data) || isValidContactChannels(data.contactChannels))
+        && (!('contactCode' in data) || isValidContactCode(data.contactCode))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Server-Managed Official Admin Allowlist ----------
+    match /officialAdmins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // ---------- Public Non-PII User Profiles ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'country', 'region', 'city', 'neighborhood', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // ---------- Owner-Only Private PII Profile ----------
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'profile' && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'profile'
+          && isOwner(userId)
+          && isValidPrivateProfile(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'profile'
+          && isOwner(userId)
+          && isValidPrivateProfile(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName',
+            'firstName',
+            'lastName',
+            'phone',
+            'email',
+            'postalAddress',
+            'simCardNumber',
+            'phoneVerifyCode',
+            'netLineCode',
+            'deviceVerified',
+            'deviceSerial',
+            'networkId',
+            'geoVerified',
+            'pairedPhoneSerial',
+            'preferredLang',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(docId) && docId == 'profile' && isOwner(userId);
+      }
+
+      // ---------- Atomic Daily Posting Quota (max 2 Particulier posts/day) ----------
+      match /dailyQuotas/{dateKey} {
+        allow get: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && dateKey == todayKey()
+          && isOwner(userId)
+          && isValidDailyQuota(incoming(), userId, dateKey)
+          && incoming().civilPostCount == 1
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/posts/$(incoming().lastPostId));
+        allow update: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && dateKey == todayKey()
+          && isOwner(userId)
+          && isValidDailyQuota(incoming(), userId, dateKey)
+          && incoming().uid == existing().uid
+          && incoming().dateKey == existing().dateKey
+          && incoming().civilPostCount == existing().civilPostCount + 1
+          && incoming().civilPostCount <= 2
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'civilPostCount', 'lastPostId', 'updatedAt'
+          ])
+          && existsAfter(/databases/$(database)/documents/posts/$(incoming().lastPostId));
+        allow delete: if false;
+      }
+
+      // ---------- Owner-Only Appointments & Voice Reminders ----------
+      match /reminders/{reminderId} {
+        allow get: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(reminderId)
+          && isOwner(userId)
+          && isValidReminder(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(reminderId)
+          && isOwner(userId)
+          && isValidReminder(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'text', 'dateTime', 'completed', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(reminderId) && isOwner(userId);
+      }
+    }
+
+    // ---------- Persistent Custom Categories ----------
+    match /customCategories/{catId} {
+      allow get: if isValidId(catId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isValidId(catId)
+        && catId.matches('^custom_[a-zA-Z0-9_\\-]{3,60}$')
+        && isVerified()
+        && isValidCustomCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(catId)
+        && isVerified()
+        && isValidCustomCategory(incoming())
+        && existing().authorId == request.auth.uid
+        && incoming().authorId == existing().authorId
+        && incoming().column == existing().column
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'colorKey', 'iconName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(catId)
+        && isVerified()
+        && existing().authorId == request.auth.uid;
+    }
+
+    // ---------- Public Local Posts ----------
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && existing().isPublic == true;
+      allow list: if resource.data.isPublic == true;
+      allow create: if isValidId(postId)
+        && isVerified()
+        && isValidPost(incoming())
+        && canPublishInTargetLocation(incoming())
+        && (!isVideoPost(incoming()) || (isResidentOfPost(incoming()) && 'videoUrl' in incoming() && incoming().videoUrl != ''))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (!isCivilPost(incoming()) || hasValidCivilQuotaAfterCreate(request.auth.uid, postId));
+      allow update: if isValidId(postId)
+        && isVerified()
+        && isValidPost(incoming())
+        && canPublishInTargetLocation(incoming())
+        && (!isVideoPost(incoming()) || (isResidentOfPost(incoming()) && 'videoUrl' in incoming() && incoming().videoUrl != ''))
+        && existing().authorId == request.auth.uid
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authorName',
+          'contactPhone',
+          'category',
+          'title',
+          'description',
+          'country',
+          'region',
+          'city',
+          'neighborhood',
+          'address',
+          'priceOrPromo',
+          'sourceLabel',
+          'siret',
+          'officialAgency',
+          'isOfficialVerified',
+          'imageUrl',
+          'videoUrl',
+          'taggedEntity',
+          'postDomain',
+          'contactMethod',
+          'contactEmail',
+          'contactChannels',
+          'contactCode',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(postId)
+        && isVerified()
+        && (
+          existing().authorId == request.auth.uid
+          || isRegionControllingAdmin(existing())
+        );
+    }
+
+    // ---------- Moderation Reports ----------
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId)
+        && isVerified()
+        && (isOwnerAdmin() || existing().reporterId == request.auth.uid);
+      allow list: if isOwnerAdmin();
+      allow create: if isValidId(reportId)
+        && isVerified()
+        && isValidReport(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(reportId) && isOwnerAdmin();
+    }
+
+    // ---------- Private Contact Relay Inquiries (code-based messaging) ----------
+    match /inquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId)
+        && isVerified()
+        && (existing().recipientId == request.auth.uid || existing().senderId == request.auth.uid);
+      allow list: if isVerified()
+        && (resource.data.recipientId == request.auth.uid || resource.data.senderId == request.auth.uid);
+      allow create: if isValidId(inquiryId)
+        && isVerified()
+        && isValidInquiry(incoming())
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/posts/$(incoming().postId))
+        && (
+          (
+            !('replyToInquiryId' in incoming())
+            && get(/databases/$(database)/documents/posts/$(incoming().postId)).data.authorId == incoming().recipientId
+          )
+          || (
+            ('replyToInquiryId' in incoming())
+            && exists(/databases/$(database)/documents/inquiries/$(incoming().replyToInquiryId))
+            && get(/databases/$(database)/documents/inquiries/$(incoming().replyToInquiryId)).data.recipientId == request.auth.uid
+            && get(/databases/$(database)/documents/inquiries/$(incoming().replyToInquiryId)).data.senderId == incoming().recipientId
+            && get(/databases/$(database)/documents/inquiries/$(incoming().replyToInquiryId)).data.postId == incoming().postId
+          )
+        );
+      allow update: if isValidId(inquiryId)
+        && isVerified()
+        && existing().recipientId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && incoming().read is bool;
+      allow delete: if isValidId(inquiryId)
+        && isVerified()
+        && (existing().recipientId == request.auth.uid || existing().senderId == request.auth.uid);
+    }
+  }
+}

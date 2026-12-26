@@ -1,0 +1,662 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public non-PII user profile used across 100s / AMIGO Local.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown on user profile.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "description": "Preferred country of residence.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "region": {
+          "type": "string",
+          "description": "Preferred region or department of residence.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "description": "Preferred city of residence.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "neighborhood": {
+          "type": "string",
+          "description": "Preferred neighborhood.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "country", "region", "city", "neighborhood", "createdAt", "updatedAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Owner-only PII record storing email, full name, phone number, and language preference.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the parent userId.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Required full name saved with user session.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "firstName": {
+          "type": "string",
+          "description": "First name of the user.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "lastName": {
+          "type": "string",
+          "description": "Family name or surname of the user.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "description": "Required contact phone number.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\s().\\-]{6,24}$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Authenticated Google email address.",
+          "maxLength": 120
+        },
+        "postalAddress": {
+          "type": "string",
+          "description": "Full physical or postal residence address.",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "simCardNumber": {
+          "type": "string",
+          "description": "SIM card identifier or ICCID tied to the user device.",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^[A-Za-z0-9\\-\\s]{6,30}$"
+        },
+        "phoneVerifyCode": {
+          "type": "string",
+          "description": "Phone verification pairing code tied to phone line presence.",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Za-z0-9\\-]+$"
+        },
+        "netLineCode": {
+          "type": "string",
+          "description": "Internet line pairing code tied to network or broadband line.",
+          "minLength": 4,
+          "maxLength": 30,
+          "pattern": "^[A-Za-z0-9\\-\\s/]+$"
+        },
+        "deviceVerified": {
+          "type": "boolean",
+          "description": "Whether device presence and pairing have been certified."
+        },
+        "deviceSerial": {
+          "type": "string",
+          "description": "Hardware or SIM device serial fingerprint.",
+          "maxLength": 64
+        },
+        "networkId": {
+          "type": "string",
+          "description": "Public Internet network identifier or line IP fingerprint.",
+          "maxLength": 64
+        },
+        "geoVerified": {
+          "type": "boolean",
+          "description": "Whether real geolocation was checked and matches the city."
+        },
+        "pairedPhoneSerial": {
+          "type": "string",
+          "description": "Identifier of the paired mobile phone when accessing from PC.",
+          "maxLength": 64
+        },
+        "preferredLang": {
+          "type": "string",
+          "description": "Interface language code.",
+          "enum": ["fr", "ar", "en"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "fullName", "phone", "email", "postalAddress", "preferredLang", "createdAt", "updatedAt"]
+    },
+    "OfficialAdminRecord": {
+      "title": "OfficialAdminRecord",
+      "description": "Server-managed allowlist of verified municipal or regional administration accounts.",
+      "type": "object",
+      "properties": {
+        "agencyName": {
+          "type": "string",
+          "description": "Official institution name (e.g., Mairie des Mureaux).",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "description": "Assigned institutional role.",
+          "enum": ["mairie", "school", "pharmacy", "doctor", "all"]
+        },
+        "country": {
+          "type": "string",
+          "description": "Optional country scope controlled by this administration.",
+          "maxLength": 60
+        },
+        "region": {
+          "type": "string",
+          "description": "Optional region or territory controlled by this administration.",
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "description": "Optional primary city of the administration.",
+          "maxLength": 80
+        }
+      },
+      "required": ["agencyName"]
+    },
+    "CustomCategory": {
+      "title": "CustomCategory",
+      "description": "User-created custom category button added to the left navigation column.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "UID of the user who created the category.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Always true so all visitors can browse the custom category."
+        },
+        "column": {
+          "type": "string",
+          "description": "Column placement for the custom category.",
+          "enum": ["left", "right"]
+        },
+        "label": {
+          "type": "string",
+          "description": "Display name of the custom category.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "colorKey": {
+          "type": "string",
+          "description": "Curated color palette key.",
+          "enum": [
+            "slate",
+            "emerald",
+            "blue",
+            "rose",
+            "mint",
+            "violet",
+            "teal",
+            "sky",
+            "coral",
+            "cyan",
+            "amber",
+            "orange",
+            "ochre",
+            "indigo"
+          ]
+        },
+        "iconName": {
+          "type": "string",
+          "description": "Icon identifier chosen from curated Lucide icons.",
+          "enum": [
+            "Newspaper",
+            "Landmark",
+            "Stethoscope",
+            "GraduationCap",
+            "Users",
+            "HandHeart",
+            "AlertTriangle",
+            "Wrench",
+            "Tag",
+            "Store",
+            "Briefcase",
+            "Megaphone",
+            "Heart",
+            "Car",
+            "Home",
+            "Utensils",
+            "Scissors",
+            "Calendar",
+            "Star",
+            "Shield",
+            "MapPin",
+            "BookOpen",
+            "ShoppingBag",
+            "Hammer"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": ["authorId", "isPublic", "column", "label", "colorKey", "iconName", "createdAt", "updatedAt"]
+    },
+    "LocalPost": {
+      "title": "LocalPost",
+      "description": "Public local announcement, civic update, health info, artisan listing, job offer (with mandatory SIRET), or supermarket promo.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "UID of the user who published the post.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Full name displayed as author of the listing.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "contactPhone": {
+          "type": "string",
+          "description": "Optional public contact phone number explicitly shared on the listing.",
+          "maxLength": 24,
+          "pattern": "^$|^[0-9+\\s().\\-]{6,24}$"
+        },
+        "contactMethod": {
+          "type": "string",
+          "description": "Preferred messaging contact channel chosen by the author (call, whatsapp, sms, or both).",
+          "enum": ["", "call", "whatsapp", "sms", "both"]
+        },
+        "contactEmail": {
+          "type": "string",
+          "description": "Optional public contact email explicitly shared on the listing.",
+          "maxLength": 120
+        },
+        "contactChannels": {
+          "type": "string",
+          "description": "Comma-separated enabled contact channels (phone, sms, whatsapp, email, relay).",
+          "maxLength": 60
+        },
+        "contactCode": {
+          "type": "string",
+          "description": "Unique relay contact code for connecting with the post author without exposing private info.",
+          "maxLength": 16
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Visibility flag always true for public local feed items."
+        },
+        "category": {
+          "type": "string",
+          "description": "Built-in category ID or custom category ID prefixed with custom_.",
+          "maxLength": 68,
+          "pattern": "^(news|reels|admin|health|doctor|schools|family|help|alerts|incidents|immobilier_civil|classifieds_civil|artisans|promos|shops|immobilier_pro|jobs|classifieds|custom_[a-zA-Z0-9_\\-]{3,60})$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short headline of the post.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Main body text describing the news, service, artisan offer, or promo.",
+          "minLength": 5,
+          "maxLength": 1200
+        },
+        "country": {
+          "type": "string",
+          "description": "Country name or label.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "region": {
+          "type": "string",
+          "description": "Region or department label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "description": "City name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "neighborhood": {
+          "type": "string",
+          "description": "Neighborhood or all neighborhoods label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "address": {
+          "type": "string",
+          "description": "Optional street address or venue.",
+          "maxLength": 140
+        },
+        "priceOrPromo": {
+          "type": "string",
+          "description": "Optional price, salary, or promotion highlight.",
+          "maxLength": 60
+        },
+        "sourceLabel": {
+          "type": "string",
+          "description": "Optional trade, store, or office label (e.g., Électricien, Leclerc, Mairie).",
+          "maxLength": 80
+        },
+        "siret": {
+          "type": "string",
+          "description": "Mandatory 14-digit SIRET (France) or official registry number for Pro postings; for Pro/official posts in 'admin', 'schools', 'health', and 'doctor', strictly a 14-digit numeric official administration code.",
+          "maxLength": 30,
+          "pattern": "^$|^[A-Za-z0-9\\-\\s]{6,30}$"
+        },
+        "officialAgency": {
+          "type": "string",
+          "description": "Official institution name for verified admin announcements.",
+          "maxLength": 80
+        },
+        "isOfficialVerified": {
+          "type": "boolean",
+          "description": "True only when published by a verified official administration account in the admin category."
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Optional compressed JPEG/WebP/PNG data URL (<= 160 KB) or HTTPS image URL attached to the post.",
+          "maxLength": 160000
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Optional app-hosted (/api/media/...) or direct HTTPS real local video file (.mp4, .webm, .mov, .m4v, .ogg). YouTube, TikTok, Instagram, Facebook, and external social links are forbidden.",
+          "maxLength": 500,
+          "pattern": "^$|^/api/media/[a-zA-Z0-9_\\-]+\\.(mp4|webm|mov|m4v|ogg)$|^https://[^\\s]+\\.(mp4|webm|mov|m4v|ogg)(\\?.*)?$"
+        },
+        "taggedEntity": {
+          "type": "string",
+          "description": "Optional administration, service, or institution tagged in the post.",
+          "maxLength": 80
+        },
+        "postDomain": {
+          "type": "string",
+          "description": "Optional intended domain of the post (work, sale, commerce, housing, health, admin, help, travel).",
+          "enum": ["", "work", "sale", "commerce", "housing", "health", "admin", "help", "travel"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of publication."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "contactPhone",
+        "isPublic",
+        "category",
+        "title",
+        "description",
+        "country",
+        "region",
+        "city",
+        "neighborhood",
+        "address",
+        "priceOrPromo",
+        "sourceLabel",
+        "siret",
+        "officialAgency",
+        "isOfficialVerified",
+        "imageUrl",
+        "taggedEntity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyPostQuota": {
+      "title": "DailyPostQuota",
+      "description": "Server-validated UTC daily counter enforcing a maximum of 2 Particulier (non-Pro) posts per day per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the parent userId.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "UTC date key in YYYY-MM-DD format matching request.time.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "civilPostCount": {
+          "type": "integer",
+          "description": "Number of Particulier posts created on this UTC day (1 or 2)."
+        },
+        "lastPostId": {
+          "type": "string",
+          "description": "Document ID of the post atomically created with this increment.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last quota increment."
+        }
+      },
+      "required": ["uid", "dateKey", "civilPostCount", "lastPostId", "updatedAt"]
+    },
+    "UserReminder": {
+      "title": "UserReminder",
+      "description": "Owner-only appointment or reminder saved by text or voice dictation.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the parent userId.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Reminder text typed or dictated by voice.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "dateTime": {
+          "type": "string",
+          "description": "Optional appointment date and time string (e.g. YYYY-MM-DDTHH:mm).",
+          "maxLength": 32
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the reminder has been marked as completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": ["uid", "text", "dateTime", "completed", "createdAt", "updatedAt"]
+    },
+    "PostInquiry": {
+      "title": "PostInquiry",
+      "description": "Private code-based contact relay message or verified in-app reply between a listing author and an interested user.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "ID of the referenced local post.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "postTitle": {
+          "type": "string",
+          "description": "Snapshot title of the post.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contactCode": {
+          "type": "string",
+          "description": "Listing contact relay code.",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]{4,16}$"
+        },
+        "recipientId": {
+          "type": "string",
+          "description": "UID of the recipient user.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of the authenticated sender.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the sender.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "senderContact": {
+          "type": "string",
+          "description": "Voluntarily shared phone/email, or 'IN_APP' when keeping contact details private.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "preferredChannel": {
+          "type": "string",
+          "description": "How the sender prefers to receive a reply.",
+          "enum": ["phone", "sms", "whatsapp", "email", "app"]
+        },
+        "message": {
+          "type": "string",
+          "description": "Private message body.",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "replyToInquiryId": {
+          "type": "string",
+          "description": "Optional ID of the original inquiry being replied to inside the app.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read this message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        }
+      },
+      "required": [
+        "postId",
+        "postTitle",
+        "contactCode",
+        "recipientId",
+        "senderId",
+        "senderName",
+        "senderContact",
+        "preferredChannel",
+        "message",
+        "read",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public non-PII user display profiles keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Owner-only private profile document storing email, full name, phone, and language preference."
+    },
+    "/users/{userId}/dailyQuotas/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyPostQuota" },
+      "description": "Owner-only UTC daily counter enforcing max 2 Particulier posts per day."
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/UserReminder" },
+      "description": "Owner-only personal appointments and voice reminders."
+    },
+    "/officialAdmins/{userId}": {
+      "schema": { "$ref": "#/entities/OfficialAdminRecord" },
+      "description": "Server-managed allowlist of verified public administration / city hall accounts."
+    },
+    "/customCategories/{catId}": {
+      "schema": { "$ref": "#/entities/CustomCategory" },
+      "description": "Persistent custom category buttons created by users for the left navigation column."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/LocalPost" },
+      "description": "Publicly readable local feed posts scoped by country, region, city, neighborhood, and category."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/PostInquiry" },
+      "description": "Private code-based contact relay messages and verified in-app replies."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Vie&Ville",
+  "description": "Plateforme locale 3 colonnes pour consulter les actualités, services publics, santé, artisans, commerces et promotions dans n'importe quelle ville du monde.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,290 @@
+import { useEffect, useState } from 'react';
+import { CalendarClock, Check, Plus, Trash2, Volume2, X } from 'lucide-react';
+import { FIELD_LIMITS, type Language, type UserReminder } from '../types';
+import type { Translations } from '../data/i18n';
+import { VoiceMicButton } from './VoiceMicButton';
+
+interface RemindersModalProps {
+  t: Translations;
+  lang: Language;
+  isSignedIn: boolean;
+  reminders: UserReminder[];
+  initialDraftText?: string;
+  onClose: () => void;
+  onOpenAccount: () => void;
+  onVoiceError?: (message: string) => void;
+  onAdd: (text: string, dateTime: string) => Promise<void>;
+  onToggleDone: (reminder: UserReminder) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}
+
+function formatDateTimeDisplay(value: string, lang: Language): string {
+  if (!value) return '';
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return value;
+  const locale = lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR';
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(dt);
+  } catch {
+    return value.replace('T', ' ');
+  }
+}
+
+export function speakReminderText(text: string, lang: Language) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang === 'ar' ? 'ar-SA' : lang === 'en' ? 'en-US' : 'fr-FR';
+    utterance.rate = 0.98;
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Ignore speech synthesis errors on restricted browsers
+  }
+}
+
+export function RemindersModal({
+  t,
+  lang,
+  isSignedIn,
+  reminders,
+  initialDraftText = '',
+  onClose,
+  onOpenAccount,
+  onVoiceError,
+  onAdd,
+  onToggleDone,
+  onDelete,
+}: RemindersModalProps) {
+  const [draftText, setDraftText] = useState(initialDraftText);
+  const [dateTime, setDateTime] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const inputDir = lang === 'ar' ? 'rtl' : 'ltr';
+
+  useEffect(() => {
+    if (initialDraftText) {
+      setDraftText(initialDraftText);
+    }
+  }, [initialDraftText]);
+
+  const sortedReminders = [...reminders].sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+    if (a.dateTime && b.dateTime) return a.dateTime.localeCompare(b.dateTime);
+    if (a.dateTime) return -1;
+    if (b.dateTime) return 1;
+    return b.createdAtMs - a.createdAtMs;
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const trimmed = draftText.trim().slice(0, FIELD_LIMITS.reminderTextMax);
+    if (!trimmed) {
+      setError(t.remindersPlaceholder);
+      return;
+    }
+    setSaving(true);
+    try {
+      await onAdd(trimmed, dateTime.slice(0, FIELD_LIMITS.reminderDateTimeMax));
+      setDraftText('');
+      setDateTime('');
+    } catch {
+      setError(t.errGeneric);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.remindersTitle}
+      dir={inputDir}
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md max-h-[85dvh] sm:max-h-[90dvh] flex flex-col bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-100 bg-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 flex items-center justify-center shrink-0">
+              <CalendarClock className="w-4 h-4" />
+            </span>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              {t.remindersTitle}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            aria-label={t.closeForm}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4">
+          {!isSignedIn ? (
+            <div className="py-4 space-y-3 text-center">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                {t.remindersSignInHint}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAccount();
+                }}
+                className="h-9 px-4 text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors cursor-pointer"
+              >
+                {t.continueWithGoogle}
+              </button>
+            </div>
+          ) : (
+            <>
+              <form
+                onSubmit={handleSubmit}
+                className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-2.5"
+              >
+                <div className="flex items-center bg-white border border-indigo-300 rounded-lg overflow-hidden h-10 focus-within:ring-2 focus-within:ring-indigo-200">
+                  <input
+                    type="text"
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    maxLength={FIELD_LIMITS.reminderTextMax}
+                    placeholder={t.remindersPlaceholder}
+                    className="flex-1 min-w-0 h-full px-3 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 bg-transparent outline-none"
+                  />
+                  <VoiceMicButton
+                    lang={lang}
+                    t={t}
+                    onTranscript={(spoken) => {
+                      setDraftText((prev) =>
+                        prev.trim() ? `${prev.trim()} ${spoken}` : spoken
+                      );
+                      setError('');
+                    }}
+                    onError={onVoiceError}
+                    className="border-s border-slate-200"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2">
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-indigo-900 mb-1">
+                      {t.remindersDateTimeLabel}
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={dateTime}
+                      onChange={(e) => setDateTime(e.target.value)}
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-indigo-200 rounded-lg focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={saving || !draftText.trim()}
+                    className="h-9 px-4 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{t.remindersAddButton}</span>
+                  </button>
+                </div>
+
+                {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
+              </form>
+
+              {sortedReminders.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-6">{t.remindersEmpty}</p>
+              ) : (
+                <ul className="space-y-2">
+                  {sortedReminders.map((item) => {
+                    const isDue =
+                      !item.completed &&
+                      Boolean(item.dateTime) &&
+                      new Date(item.dateTime).getTime() <= Date.now();
+                    return (
+                      <li
+                        key={item.id}
+                        className={`p-2.5 rounded-lg border flex items-start gap-2.5 transition-colors ${
+                          item.completed
+                            ? 'bg-slate-50 border-slate-200 opacity-70'
+                            : isDue
+                              ? 'bg-amber-50 border-amber-300'
+                              : 'bg-white border-slate-200'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void onToggleDone(item)}
+                          aria-label={t.remindersMarkDoneLabel}
+                          className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                            item.completed
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-white border-slate-300 hover:border-emerald-500'
+                          }`}
+                        >
+                          {item.completed && <Check className="w-3.5 h-3.5" />}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={`text-xs sm:text-sm leading-snug break-words ${
+                              item.completed
+                                ? 'line-through text-slate-500'
+                                : 'font-semibold text-slate-900'
+                            }`}
+                          >
+                            {item.text}
+                          </p>
+                          {item.dateTime && (
+                            <p
+                              className={`text-[11px] font-mono tabular-nums mt-1 ${
+                                isDue ? 'text-amber-800 font-bold' : 'text-slate-500'
+                              }`}
+                            >
+                              {formatDateTimeDisplay(item.dateTime, lang)}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => speakReminderText(item.text, lang)}
+                            title={t.remindersSpeakLabel}
+                            aria-label={t.remindersSpeakLabel}
+                            className="w-7 h-7 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDelete(item.id)}
+                            title={t.remindersDeleteLabel}
+                            aria-label={t.remindersDeleteLabel}
+                            className="w-7 h-7 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
