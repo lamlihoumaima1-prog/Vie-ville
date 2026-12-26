@@ -59,3 +59,7 @@
     radial-gradient(ellipse at 20% 50%, rgba(255, 255, 255, 0.65) 0%, transparent 55%),
     radial-gradient(ellipse at 78% 40%, rgba(59, 130, 246, 0.18) 0%, transparent 50%);
 }
+
+.pin-mask-disc {
+  -webkit-text-security: disc;
+}

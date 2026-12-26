@@ -109,6 +109,9 @@ import {
   parseReelMedia,
 } from './utils/reelMedia';
 import { VisitorAuthGate } from './components/VisitorAuthGate';
+import { SmartGuardGate } from './components/SmartGuardGate';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { OPEN_PROFILE_EVENT } from './utils/smartGuardPin';
 
 const STORAGE_LANG_KEY = 'amigo_local_lang';
 const STORAGE_LOC_KEY = 'amigo_local_location';
@@ -211,7 +214,24 @@ function getUtcDateKey(date: Date = new Date()): string {
 
 const CIVIL_DAILY_POST_LIMIT = 2;
 
-function AmigoLocalApp() {
+interface GuardAccountSnapshot {
+  lang: Language;
+  isSignedIn: boolean;
+  fullName: string;
+  phone: string;
+  email: string;
+  postalAddress: string;
+  postalCode?: string;
+  userCountry?: string;
+  userRegion?: string;
+  userCity?: string;
+}
+
+function AmigoLocalApp({
+  onGuardAccountChange,
+}: {
+  onGuardAccountChange?: (account: GuardAccountSnapshot) => void;
+}) {
   const [lang, setLang] = useState<Language>(loadSavedLang);
   const [displayLang, setDisplayLang] = useState<DisplayLanguage>(() =>
     loadSavedDisplayLang(loadSavedLang())
@@ -243,6 +263,7 @@ function AmigoLocalApp() {
   const [editingPost, setEditingPost] = useState<LocalPost | null>(null);
   const [addModalColumn, setAddModalColumn] = useState<CategoryColumn | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [locationDrawerOpen, setLocationDrawerOpen] = useState(false);
   const [pageMode, setPageMode] = useState<'browse' | 'publish'>('browse');
   const [sidebarCategoriesOpen, setSidebarCategoriesOpen] = useState(false);
   const [publishRoleChosen, setPublishRoleChosen] = useState<EntryMode | null>(null);
@@ -251,6 +272,44 @@ function AmigoLocalApp() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
+
+  useEffect(() => {
+    if (!onGuardAccountChange) return;
+    onGuardAccountChange({
+      lang,
+      isSignedIn: Boolean(authUser),
+      fullName: profile?.fullName || authUser?.displayName || '',
+      phone: profile?.phone || '',
+      email: profile?.email || authUser?.email || '',
+      postalAddress: profile?.postalAddress || '',
+      postalCode: location.postalCode || '',
+      userCountry: profile?.country || '',
+      userRegion:
+        profile?.region && profile.region !== ALL_REGIONS_CONST ? profile.region : '',
+      userCity:
+        profile?.city && profile.city !== ALL_CITIES_VALUE ? profile.city : '',
+    });
+  }, [
+    onGuardAccountChange,
+    lang,
+    authUser,
+    profile?.fullName,
+    profile?.phone,
+    profile?.email,
+    profile?.postalAddress,
+    profile?.country,
+    profile?.region,
+    profile?.city,
+    location.postalCode,
+  ]);
+
+  useEffect(() => {
+    const handleOpenProfile = () => {
+      setAccountModalOpen(true);
+    };
+    window.addEventListener(OPEN_PROFILE_EVENT, handleOpenProfile);
+    return () => window.removeEventListener(OPEN_PROFILE_EVENT, handleOpenProfile);
+  }, []);
   const [isOfficialAdmin, setIsOfficialAdmin] = useState(false);
   const [civilPostsUsedToday, setCivilPostsUsedToday] = useState(0);
   const [officialAgencyDefault, setOfficialAgencyDefault] = useState('');
@@ -1748,6 +1807,8 @@ function AmigoLocalApp() {
           allCategories={allCategories}
           posts={locationScopedPosts}
           location={location}
+          locationDrawerOpen={locationDrawerOpen}
+          onToggleLocationDrawer={() => setLocationDrawerOpen((prev) => !prev)}
           customAddresses={customAddresses}
           isReelsActive={pageMode === 'browse' && selectedCategory === 'reels'}
           searchTerm={searchTerm}
@@ -1760,6 +1821,11 @@ function AmigoLocalApp() {
           lang={lang}
           location={location}
           onChangeLocation={setLocation}
+          drawerOpen={locationDrawerOpen}
+          onDrawerOpenChange={setLocationDrawerOpen}
+          onOpenAccount={() => setAccountModalOpen(true)}
+          userName={profile?.fullName?.trim() || authUser?.displayName?.trim() || draftName.trim()}
+          unreadInquiriesCount={unreadInquiriesCount}
           onOpenReels={() => {
             setPageMode('browse');
             setSelectedCategory('reels');
@@ -2557,15 +2623,41 @@ function AmigoLocalApp() {
 }
 
 export default function App() {
-  const lang = loadSavedLang();
-  const t = TRANSLATIONS[lang];
+  const [guardAccount, setGuardAccount] = useState<GuardAccountSnapshot>(() => ({
+    lang: loadSavedLang(),
+    isSignedIn: false,
+    fullName: '',
+    phone: '',
+    email: '',
+    postalAddress: '',
+    postalCode: '',
+    userCountry: '',
+    userRegion: '',
+    userCity: '',
+  }));
+  const t = TRANSLATIONS[guardAccount.lang];
   return (
     <ErrorBoundary
       title={t.errorBoundaryTitle}
       body={t.errorBoundaryBody}
       retryLabel={t.errorBoundaryRetry}
     >
-      <AmigoLocalApp />
+      <OfflineIndicator lang={guardAccount.lang} />
+      <SmartGuardGate
+        lang={guardAccount.lang}
+        isSignedIn={guardAccount.isSignedIn}
+        userName={guardAccount.fullName}
+        userPhone={guardAccount.phone}
+        userEmail={guardAccount.email}
+        postalAddress={guardAccount.postalAddress}
+        postalCode={guardAccount.postalCode}
+        userCountry={guardAccount.userCountry}
+        userRegion={guardAccount.userRegion}
+        userCity={guardAccount.userCity}
+        appName="Vie&Ville"
+      >
+        <AmigoLocalApp onGuardAccountChange={setGuardAccount} />
+      </SmartGuardGate>
     </ErrorBoundary>
   );
 }

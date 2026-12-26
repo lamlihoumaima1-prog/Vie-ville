@@ -10,11 +10,11 @@ import {
   Globe2,
   LayoutGrid,
   Mail,
+  MapPin,
   PhoneCall,
   Search,
   Siren,
   Sparkles,
-  User,
   UserCircle2,
   Wrench,
   X,
@@ -32,6 +32,7 @@ import type {
 } from '../types';
 import type { Translations } from '../data/i18n';
 import { VoiceMicButton } from './VoiceMicButton';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   ADDRESS_CATEGORIES,
   CITIZEN_ESSENTIAL_LINKS,
@@ -43,6 +44,12 @@ import {
   getDisplayLanguageOption,
   type DisplayLanguage,
 } from '../data/extraLanguages';
+import {
+  fetchAllCountries,
+  formatCountryOptionLabel,
+  getInitialCountries,
+  type GeoCountryOption,
+} from '../data/geoService';
 
 interface HeaderProps {
   t: Translations;
@@ -69,6 +76,8 @@ interface HeaderProps {
   allCategories?: CategoryDefinition[];
   posts?: LocalPost[];
   location?: LocationSelection;
+  locationDrawerOpen?: boolean;
+  onToggleLocationDrawer?: () => void;
   customAddresses?: CustomAddressEntry[];
   isReelsActive?: boolean;
   searchTerm: string;
@@ -118,6 +127,8 @@ export function Header({
   allCategories = [],
   posts = [],
   location,
+  locationDrawerOpen = false,
+  onToggleLocationDrawer,
   customAddresses = [],
   isReelsActive = false,
   searchTerm,
@@ -127,6 +138,7 @@ export function Header({
   const inputDir = lang === 'ar' ? 'rtl' : 'ltr';
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [searchExpanded, setSearchExpanded] = useState(false);
+  const [countries, setCountries] = useState<GeoCountryOption[]>(() => getInitialCountries());
   const langMenuRef = useRef<HTMLDivElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -136,6 +148,23 @@ export function Header({
     location && location.city && location.city !== '__ALL_CITIES__'
       ? location.city
       : location?.country ?? '';
+
+  useEffect(() => {
+    let active = true;
+    fetchAllCountries(lang).then((list) => {
+      if (active) setCountries(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lang]);
+
+  const activeCountryOpt = location
+    ? countries.find((c) => c.name === location.country)
+    : undefined;
+  const countryDisplayLabel = activeCountryOpt
+    ? formatCountryOptionLabel(activeCountryOpt, lang)
+    : location?.country ?? '';
 
   useEffect(() => {
     if (!langMenuOpen) return;
@@ -976,23 +1005,42 @@ export function Header({
               <span>Mes Choix</span>
             </button>
 
-            {/* Personal Info / Account Button (swapped into Video/Reel's spot right beside My Addresses) */}
-            {onOpenAccount && (
+            {/* Country / Location Selector (swapped into Account's spot beside Mes Choix) */}
+            {onToggleLocationDrawer && location ? (
               <button
                 type="button"
-                onClick={onOpenAccount}
-                title={userName?.trim() || t.guestUser}
-                aria-label={userName?.trim() || t.guestUser}
-                className="relative h-7 inline-flex items-center gap-1 px-2 sm:px-2.5 bg-slate-800 hover:bg-slate-900 text-white text-[10px] sm:text-[11px] font-bold rounded-lg border border-slate-950/40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[115px] sm:max-w-[160px]"
+                data-location-drawer-trigger="true"
+                onClick={() => onToggleLocationDrawer()}
+                aria-expanded={locationDrawerOpen}
+                title={countryDisplayLabel}
+                aria-label={countryDisplayLabel}
+                className="h-7 inline-flex items-center gap-1 px-2 sm:px-2.5 bg-blue-700 hover:bg-blue-800 text-white text-[10px] sm:text-[11px] font-bold rounded-lg border border-blue-900/40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[115px] sm:max-w-[160px]"
               >
-                <User className="w-3 h-3 shrink-0" />
-                <span className="truncate">{userName?.trim() || t.guestUser}</span>
-                {unreadInquiriesCount > 0 && (
-                  <span className="px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold leading-none shrink-0">
-                    {unreadInquiriesCount > 9 ? '9+' : unreadInquiriesCount}
-                  </span>
-                )}
+                <MapPin className="w-3 h-3 shrink-0" />
+                <span className="truncate">{countryDisplayLabel}</span>
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 transition-transform ${
+                    locationDrawerOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
+            ) : (
+              onOpenAccount && (
+                <button
+                  type="button"
+                  onClick={onOpenAccount}
+                  title={userName?.trim() || t.guestUser}
+                  aria-label={userName?.trim() || t.guestUser}
+                  className="relative h-7 inline-flex items-center gap-1 px-2 sm:px-2.5 bg-slate-800 hover:bg-slate-900 text-white text-[10px] sm:text-[11px] font-bold rounded-lg border border-slate-950/40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[115px] sm:max-w-[160px]"
+                >
+                  <span className="truncate">{userName?.trim() || t.guestUser}</span>
+                  {unreadInquiriesCount > 0 && (
+                    <span className="px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold leading-none shrink-0">
+                      {unreadInquiriesCount > 9 ? '9+' : unreadInquiriesCount}
+                    </span>
+                  )}
+                </button>
+              )
             )}
 
             {/* Quick Emergency Aid */}
@@ -1006,6 +1054,8 @@ export function Header({
               <Siren className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span className="hidden md:inline">{t.emergencyButton}</span>
             </button>
+
+            <PWAInstallButton lang={lang} />
           </div>
         </div>
       </div>

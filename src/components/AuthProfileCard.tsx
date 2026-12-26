@@ -3,9 +3,12 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Globe2,
   KeyRound,
   Laptop,
+  Lock,
   LogOut,
   MapPin,
   Pencil,
@@ -18,6 +21,14 @@ import {
   User,
   Wifi,
 } from 'lucide-react';
+import {
+  GUARD_PIN_UPDATED_EVENT,
+  hasRegisteredPersonalPin,
+  loadGuardConfig,
+  savePersonalPinFromProfile,
+  verifyPersonalPin,
+  type PinSymbolOrder,
+} from '../utils/smartGuardPin';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ALL_CITIES_VALUE,
@@ -170,6 +181,31 @@ export function AuthProfileCard({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<'profile' | 'activity'>('profile');
   const [userTotalReactions, setUserTotalReactions] = useState(0);
+
+  // Personal Guard Code registered in Profile (4 digits + @/# order)
+  const [guardPinDigits, setGuardPinDigits] = useState('');
+  const [guardPinOrder, setGuardPinOrder] = useState<PinSymbolOrder>('at_hash');
+  const [showGuardPin, setShowGuardPin] = useState(false);
+  const [currentGuardPinDigits, setCurrentGuardPinDigits] = useState('');
+  const [currentGuardPinOrder, setCurrentGuardPinOrder] = useState<PinSymbolOrder>('at_hash');
+  const [showCurrentGuardPin, setShowCurrentGuardPin] = useState(false);
+  const [hasProfileGuardPin, setHasProfileGuardPin] = useState<boolean>(() =>
+    hasRegisteredPersonalPin()
+  );
+  const [savingGuardPin, setSavingGuardPin] = useState(false);
+  const [guardPinFeedback, setGuardPinFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const refreshPinStatus = () => {
+      setHasProfileGuardPin(hasRegisteredPersonalPin(loadGuardConfig()));
+    };
+    refreshPinStatus();
+    window.addEventListener(GUARD_PIN_UPDATED_EVENT, refreshPinStatus);
+    return () => window.removeEventListener(GUARD_PIN_UPDATED_EVENT, refreshPinStatus);
+  }, []);
 
   useEffect(() => {
     let count = 0;
@@ -395,6 +431,43 @@ export function AuthProfileCard({
       return;
     }
 
+    const cleanGuardDigits = guardPinDigits.replace(/\D/g, '');
+    if (cleanGuardDigits.length > 0 && cleanGuardDigits.length !== 4) {
+      setFeedback({
+        type: 'err',
+        text:
+          lang === 'ar'
+            ? 'أدخل 4 أرقام كاملة للكود الشخصي أو اتركه فارغاً.'
+            : lang === 'en'
+              ? 'Enter all 4 digits for your personal code or leave it empty.'
+              : 'Entrez les 4 chiffres du code personnel ou laissez vide.',
+      });
+      return;
+    }
+
+    const guardCfg = loadGuardConfig();
+    const isFirstTimeRegistration = !profile || !profile.fullName || !profile.phone;
+    if ((guardCfg.enabled && !isFirstTimeRegistration && hasProfileGuardPin) || (cleanGuardDigits.length === 4 && hasProfileGuardPin)) {
+      const currentOk = await verifyPersonalPin({
+        digits4: currentGuardPinDigits,
+        order: currentGuardPinOrder,
+        email: authUser?.email || profile?.email || '',
+        phone: trimmedPhone,
+      });
+      if (!currentOk) {
+        setFeedback({
+          type: 'err',
+          text:
+            lang === 'ar'
+              ? 'لتغيير المعلومات الشخصية، يطلب حارس الهاتف إدخال الكود الشخصي الحالي (4 أرقام + @/#) بشكل صحيح.'
+              : lang === 'en'
+                ? 'When changing personal information, Phone Guard requires entering your current personal code (4 digits + @/#).'
+                : 'Lors de la modification des informations personnelles, le garde du téléphone exige la saisie de votre code personnel actuel.',
+        });
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const securityPayload: SecurityProfilePayload = {
@@ -419,12 +492,102 @@ export function AuthProfileCard({
         trimmedCity,
         securityPayload
       );
+
+      if (cleanGuardDigits.length === 4) {
+        await savePersonalPinFromProfile({
+          phone: trimmedPhone,
+          email: authUser?.email || profile?.email || '',
+          postalAddress: trimmedPostal,
+          digits4: cleanGuardDigits,
+          order: guardPinOrder,
+        });
+        setGuardPinDigits('');
+        setCurrentGuardPinDigits('');
+        setHasProfileGuardPin(true);
+      }
+
       setFeedback({ type: 'ok', text: t.profileSaved });
       setEditing(false);
     } catch {
       setFeedback({ type: 'err', text: t.errGeneric });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveProfileGuardPinOnly = async () => {
+    setGuardPinFeedback(null);
+    const phoneForPin = (draftPhone || profile?.phone || '').trim();
+    const postalForPin = (draftPostalAddress || profile?.postalAddress || '').trim();
+    const phoneDigits = phoneForPin.replace(/\D/g, '');
+    if (phoneDigits.length < 8) {
+      setGuardPinFeedback({
+        type: 'err',
+        text:
+          lang === 'ar'
+            ? 'أدخل رقم هاتف صحيحاً (8 أرقام على الأقل) في ملفك الشخصي أولاً.'
+            : lang === 'en'
+              ? 'Save a valid phone number (min. 8 digits) in your profile first.'
+              : 'Enregistrez d’abord un numéro de téléphone valide (min. 8 chiffres) dans votre profil.',
+      });
+      return;
+    }
+    const cleanDigits = guardPinDigits.replace(/\D/g, '');
+    if (cleanDigits.length !== 4) {
+      setGuardPinFeedback({
+        type: 'err',
+        text:
+          lang === 'ar'
+            ? 'أدخل الكود الشخصي من 4 أرقام مع اختيار ترتيب @ و #.'
+            : lang === 'en'
+              ? 'Enter a 4-digit personal code and choose @ / # order.'
+              : 'Entrez un code personnel à 4 chiffres avec l’ordre @ / #.',
+      });
+      return;
+    }
+    setSavingGuardPin(true);
+    try {
+      if (hasProfileGuardPin) {
+        const currentOk = await verifyPersonalPin({
+          digits4: currentGuardPinDigits,
+          order: currentGuardPinOrder,
+          email: authUser?.email || profile?.email || '',
+          phone: phoneForPin,
+        });
+        if (!currentOk) {
+          setGuardPinFeedback({
+            type: 'err',
+            text:
+              lang === 'ar'
+                ? 'الكود الشخصي الحالي غير صحيح — حارس الحارس يمنع التغيير.'
+                : lang === 'en'
+                  ? 'Current personal code is incorrect — Guard Shield blocked change.'
+                  : 'Code personnel actuel incorrect — modification bloquée.',
+          });
+          return;
+        }
+      }
+      await savePersonalPinFromProfile({
+        phone: phoneForPin,
+        email: authUser?.email || profile?.email || '',
+        postalAddress: postalForPin,
+        digits4: cleanDigits,
+        order: guardPinOrder,
+      });
+      setGuardPinDigits('');
+      setCurrentGuardPinDigits('');
+      setHasProfileGuardPin(true);
+      setGuardPinFeedback({
+        type: 'ok',
+        text:
+          lang === 'ar'
+            ? 'تم تسجيل الكود الشخصي في ملفك بنجاح. يمكنك الآن تفعيل الحارس للهاتف.'
+            : lang === 'en'
+              ? 'Personal code saved in your profile. You can now enable Phone Guard.'
+              : 'Code personnel enregistré dans votre profil. Vous pouvez maintenant activer le garde.',
+      });
+    } finally {
+      setSavingGuardPin(false);
     }
   };
 
@@ -1139,6 +1302,224 @@ export function AuthProfileCard({
         </div>
       )}
 
+      {activeTab === 'profile' && !editing && (
+        <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+              <h4 className="text-xs font-bold text-emerald-950">
+                {lang === 'ar'
+                  ? 'الكود الشخصي للحارس (وضع الشباب)'
+                  : lang === 'en'
+                    ? 'Personal Guard Code (Young mode)'
+                    : 'Code personnel du garde (Mode jeunes)'}
+              </h4>
+            </div>
+            <span
+              className={`text-[10.5px] font-semibold ${
+                hasProfileGuardPin ? 'text-emerald-700' : 'text-amber-700'
+              }`}
+            >
+              {hasProfileGuardPin
+                ? lang === 'ar'
+                  ? 'مسجّل في الملف ✓'
+                  : lang === 'en'
+                    ? 'Registered ✓'
+                    : 'Enregistré ✓'
+                : lang === 'ar'
+                  ? 'غير مسجّل بعد'
+                  : lang === 'en'
+                    ? 'Not set yet'
+                    : 'Non enregistré'}
+            </span>
+          </div>
+
+          <p className="text-[11px] text-slate-600 leading-snug">
+            {lang === 'ar'
+              ? 'سجّل كودك الشخصي هنا أولاً (4 أرقام + @ و #) لاستخدامه عند قفل التطبيق بالحارس.'
+              : lang === 'en'
+                ? 'Register your personal code here first (4 digits + @ / #) to unlock Phone Guard.'
+                : 'Enregistrez d’abord votre code personnel ici (4 chiffres + @ / #) pour déverrouiller le garde.'}
+          </p>
+
+          {hasProfileGuardPin && (
+            <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
+              <span className="block text-[10.5px] font-bold text-amber-950">
+                {lang === 'ar'
+                  ? 'حارس الحارس: أدخل الكود الحالي قبل تغييره'
+                  : lang === 'en'
+                    ? 'Guard Shield: enter current code to change it'
+                    : 'Protection : entrez le code actuel pour le modifier'}
+              </span>
+              <div dir="ltr" className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCurrentGuardPinOrder('at_hash')}
+                  className={`py-1 rounded-md font-mono text-[11px] font-bold border cursor-pointer ${
+                    currentGuardPinOrder === 'at_hash'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  @ 1234 #
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentGuardPinOrder('hash_at')}
+                  className={`py-1 rounded-md font-mono text-[11px] font-bold border cursor-pointer ${
+                    currentGuardPinOrder === 'hash_at'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  # 1234 @
+                </button>
+              </div>
+              <div
+                dir="ltr"
+                className="flex items-center rounded-lg bg-white border border-amber-300 overflow-hidden"
+              >
+                <span className="px-2.5 py-1.5 font-mono text-xs font-extrabold text-amber-700 bg-amber-50 border-r border-amber-200 shrink-0">
+                  {currentGuardPinOrder === 'at_hash' ? '@' : '#'}
+                </span>
+                <input
+                  type="text"
+                  name="profile_current_guard_pin"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={currentGuardPinDigits}
+                  onChange={(e) =>
+                    setCurrentGuardPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4))
+                  }
+                  placeholder="••••"
+                  className={`flex-1 min-w-0 px-2 py-1.5 text-center font-mono text-sm tracking-[0.25em] bg-transparent focus:outline-none ${
+                    showCurrentGuardPin ? '' : 'pin-mask-disc'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentGuardPin((prev) => !prev)}
+                  aria-label={showCurrentGuardPin ? 'Hide' : 'Show'}
+                  className="px-2 py-1.5 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                >
+                  {showCurrentGuardPin ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <span className="px-2.5 py-1.5 font-mono text-xs font-extrabold text-amber-700 bg-amber-50 border-l border-amber-200 shrink-0">
+                  {currentGuardPinOrder === 'at_hash' ? '#' : '@'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div dir="ltr" className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setGuardPinOrder('at_hash')}
+              className={`py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                guardPinOrder === 'at_hash'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white text-slate-700 border-slate-300'
+              }`}
+            >
+              @ 1234 #
+            </button>
+            <button
+              type="button"
+              onClick={() => setGuardPinOrder('hash_at')}
+              className={`py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                guardPinOrder === 'hash_at'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white text-slate-700 border-slate-300'
+              }`}
+            >
+              # 1234 @
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div
+              dir="ltr"
+              className="flex-1 flex items-center rounded-lg bg-white border border-slate-300 overflow-hidden"
+            >
+              <span className="px-2.5 py-2 font-mono text-xs font-extrabold text-emerald-700 bg-slate-100 border-r border-slate-300 shrink-0">
+                {guardPinOrder === 'at_hash' ? '@' : '#'}
+              </span>
+              <input
+                type="text"
+                name="profile_guard_pin"
+                autoComplete="off"
+                inputMode="numeric"
+                maxLength={4}
+                value={guardPinDigits}
+                onChange={(e) => setGuardPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder={hasProfileGuardPin ? '••••' : '1234'}
+                className={`flex-1 min-w-0 px-2 py-2 text-center font-mono text-sm tracking-[0.25em] bg-transparent focus:outline-none ${
+                  showGuardPin ? '' : 'pin-mask-disc'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowGuardPin((prev) => !prev)}
+                aria-label={
+                  showGuardPin
+                    ? lang === 'ar'
+                      ? 'إخفاء الرقم السري'
+                      : lang === 'en'
+                        ? 'Hide PIN'
+                        : 'Masquer le code'
+                    : lang === 'ar'
+                      ? 'إظهار الرقم السري'
+                      : lang === 'en'
+                        ? 'Show PIN'
+                        : 'Afficher le code'
+                }
+                className="px-2 py-2 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+              >
+                {showGuardPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+              <span className="px-2.5 py-2 font-mono text-xs font-extrabold text-emerald-700 bg-slate-100 border-l border-slate-300 shrink-0">
+                {guardPinOrder === 'at_hash' ? '#' : '@'}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={savingGuardPin}
+              onClick={handleSaveProfileGuardPinOnly}
+              className="h-9 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {savingGuardPin
+                ? '...'
+                : hasProfileGuardPin
+                  ? lang === 'ar'
+                    ? 'تحديث الكود'
+                    : lang === 'en'
+                      ? 'Update'
+                      : 'Mettre à jour'
+                  : lang === 'ar'
+                    ? 'حفظ الكود'
+                    : lang === 'en'
+                      ? 'Save code'
+                      : 'Enregistrer'}
+            </button>
+          </div>
+
+          {guardPinFeedback && (
+            <p
+              className={`text-[11px] font-medium ${
+                guardPinFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+              }`}
+            >
+              {guardPinFeedback.text}
+            </p>
+          )}
+        </div>
+      )}
+
       {activeTab === 'profile' && editing && (
         <form onSubmit={handleSubmit} className="pt-2 border-t border-slate-100 space-y-3">
           <div className="grid grid-cols-1 gap-2">
@@ -1188,6 +1569,168 @@ export function AuthProfileCard({
                 placeholder={t.postalAddressPlaceholder}
                 className="w-full h-9 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:border-blue-500 outline-none"
               />
+            </div>
+
+            {/* Personal Guard Code inside Profile Form */}
+            <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/40 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-950">
+                  <Lock className="w-3 h-3 text-emerald-700 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'الكود الشخصي للحارس (4 أرقام + @ #)'
+                      : lang === 'en'
+                        ? 'Personal Guard Code (4 digits + @ #)'
+                        : 'Code personnel du garde (4 chiffres + @ #)'}
+                  </span>
+                </span>
+                {hasProfileGuardPin && (
+                  <span className="text-[10px] font-semibold text-emerald-700">
+                    {lang === 'ar' ? 'مسجّل ✓' : lang === 'en' ? 'Saved ✓' : 'Enregistré ✓'}
+                  </span>
+                )}
+              </div>
+              {hasProfileGuardPin && (
+                <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
+                  <span className="block text-[10px] font-bold text-amber-950">
+                    {lang === 'ar'
+                      ? 'حارس الحارس: أدخل الكود الحالي إذا أردت تغييره'
+                      : lang === 'en'
+                        ? 'Guard Shield: enter current code to change it'
+                        : 'Protection : code actuel requis pour modifier'}
+                  </span>
+                  <div dir="ltr" className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentGuardPinOrder('at_hash')}
+                      className={`py-1 rounded-md font-mono text-[10.5px] font-bold border cursor-pointer ${
+                        currentGuardPinOrder === 'at_hash'
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      @ 1234 #
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentGuardPinOrder('hash_at')}
+                      className={`py-1 rounded-md font-mono text-[10.5px] font-bold border cursor-pointer ${
+                        currentGuardPinOrder === 'hash_at'
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      # 1234 @
+                    </button>
+                  </div>
+                  <div
+                    dir="ltr"
+                    className="flex items-center rounded-lg bg-white border border-amber-300 overflow-hidden"
+                  >
+                    <span className="px-2.5 py-1.5 font-mono text-xs font-extrabold text-amber-700 bg-amber-50 border-r border-amber-200 shrink-0">
+                      {currentGuardPinOrder === 'at_hash' ? '@' : '#'}
+                    </span>
+                    <input
+                      type="text"
+                      name="profile_edit_current_guard_pin"
+                      autoComplete="off"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={currentGuardPinDigits}
+                      onChange={(e) =>
+                        setCurrentGuardPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4))
+                      }
+                      placeholder="••••"
+                      className={`flex-1 min-w-0 px-2 py-1.5 text-center font-mono text-sm tracking-[0.25em] bg-transparent focus:outline-none ${
+                        showCurrentGuardPin ? '' : 'pin-mask-disc'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentGuardPin((prev) => !prev)}
+                      aria-label={showCurrentGuardPin ? 'Hide' : 'Show'}
+                      className="px-2 py-1.5 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                    >
+                      {showCurrentGuardPin ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <span className="px-2.5 py-1.5 font-mono text-xs font-extrabold text-amber-700 bg-amber-50 border-l border-amber-200 shrink-0">
+                      {currentGuardPinOrder === 'at_hash' ? '#' : '@'}
+                    </span>
+                  </div>
+                </div>
+              )}
+              <div dir="ltr" className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGuardPinOrder('at_hash')}
+                  className={`py-1 rounded-md font-mono text-[11px] font-bold border cursor-pointer ${
+                    guardPinOrder === 'at_hash'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  @ 1234 #
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuardPinOrder('hash_at')}
+                  className={`py-1 rounded-md font-mono text-[11px] font-bold border cursor-pointer ${
+                    guardPinOrder === 'hash_at'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  # 1234 @
+                </button>
+              </div>
+              <div
+                dir="ltr"
+                className="flex items-center rounded-lg bg-white border border-slate-300 overflow-hidden"
+              >
+                <span className="px-3 py-1.5 font-mono text-xs font-extrabold text-emerald-700 bg-slate-100 border-r border-slate-300 shrink-0">
+                  {guardPinOrder === 'at_hash' ? '@' : '#'}
+                </span>
+                <input
+                  type="text"
+                  name="profile_edit_guard_pin"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={guardPinDigits}
+                  onChange={(e) => setGuardPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder={hasProfileGuardPin ? '••••' : '1234'}
+                  className={`flex-1 min-w-0 px-2 py-1.5 text-center font-mono text-sm tracking-[0.25em] bg-transparent focus:outline-none ${
+                    showGuardPin ? '' : 'pin-mask-disc'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGuardPin((prev) => !prev)}
+                  aria-label={
+                    showGuardPin
+                      ? lang === 'ar'
+                        ? 'إخفاء الرقم السري'
+                        : lang === 'en'
+                          ? 'Hide PIN'
+                          : 'Masquer le code'
+                      : lang === 'ar'
+                        ? 'إظهار الرقم السري'
+                        : lang === 'en'
+                          ? 'Show PIN'
+                          : 'Afficher le code'
+                  }
+                  className="px-2 py-1.5 text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"
+                >
+                  {showGuardPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+                <span className="px-3 py-1.5 font-mono text-xs font-extrabold text-emerald-700 bg-slate-100 border-l border-slate-300 shrink-0">
+                  {guardPinOrder === 'at_hash' ? '#' : '@'}
+                </span>
+              </div>
             </div>
           </div>
 

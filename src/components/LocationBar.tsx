@@ -10,6 +10,7 @@ import {
   Route,
   Search,
   SquarePen,
+  User,
   Users,
   X,
 } from 'lucide-react';
@@ -62,6 +63,11 @@ interface LocationBarProps {
   civilCategories: CategoryDefinition[];
   proCategories: CategoryDefinition[];
   onSelectPublishCategory: (role: EntryMode, category: FilterCategoryId) => void;
+  drawerOpen?: boolean;
+  onDrawerOpenChange?: (open: boolean) => void;
+  onOpenAccount?: () => void;
+  userName?: string;
+  unreadInquiriesCount?: number;
 }
 
 const SEARCH_HOOD_SENTINEL = '__search_neighborhood__';
@@ -80,6 +86,11 @@ export function LocationBar({
   civilCategories,
   proCategories,
   onSelectPublishCategory,
+  drawerOpen,
+  onDrawerOpenChange,
+  onOpenAccount,
+  userName,
+  unreadInquiriesCount = 0,
 }: LocationBarProps) {
   const [countries, setCountries] = useState<GeoCountryOption[]>(() => getInitialCountries());
   const [regions, setRegions] = useState<GeoRegionOption[]>(() =>
@@ -111,7 +122,20 @@ export function LocationBar({
   const [hoodResults, setHoodResults] = useState<string[]>([]);
   const [searchingHoods, setSearchingHoods] = useState(false);
 
-  const [showVerticalFranceDrawer, setShowVerticalFranceDrawer] = useState(false);
+  const [internalDrawerOpen, setInternalDrawerOpen] = useState(false);
+  const showVerticalFranceDrawer =
+    drawerOpen !== undefined ? drawerOpen : internalDrawerOpen;
+  const setShowVerticalFranceDrawer = (
+    next: boolean | ((prev: boolean) => boolean)
+  ) => {
+    const resolved =
+      typeof next === 'function' ? next(showVerticalFranceDrawer) : next;
+    if (onDrawerOpenChange) {
+      onDrawerOpenChange(resolved);
+    } else {
+      setInternalDrawerOpen(resolved);
+    }
+  };
   const verticalDrawerRef = useRef<HTMLDivElement | null>(null);
   const [showPublishMenu, setShowPublishMenu] = useState(false);
   const [activePublishMenuRole, setActivePublishMenuRole] = useState<EntryMode | null>(null);
@@ -523,8 +547,15 @@ export function LocationBar({
 
   useEffect(() => {
     if (!showVerticalFranceDrawer) return;
+    setShowPublishMenu(false);
+    setPostalDraft(location.postalCode ?? '');
+    setStreetDraft(location.street ?? '');
     const handleOutside = (e: MouseEvent) => {
-      if (verticalDrawerRef.current && !verticalDrawerRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-location-drawer-trigger="true"]')) {
+        return;
+      }
+      if (verticalDrawerRef.current && !verticalDrawerRef.current.contains(target)) {
         setShowVerticalFranceDrawer(false);
       }
     };
@@ -560,53 +591,30 @@ export function LocationBar({
     };
   }, [showPublishMenu]);
 
-  const activeCountryOpt = countries.find((c) => c.name === location.country);
-  const countryDisplayLabel = activeCountryOpt
-    ? formatCountryOptionLabel(activeCountryOpt, lang)
-    : location.country;
-
-  const locationSummaryParts: string[] = [];
-  if (location.city && location.city !== ALL_CITIES_VALUE) {
-    locationSummaryParts.push(location.city);
-  }
-  if (activePostal) {
-    locationSummaryParts.push(activePostal);
-  }
-  if (location.neighborhood && location.neighborhood !== ALL_NEIGHBORHOODS_VALUE) {
-    locationSummaryParts.push(location.neighborhood);
-  }
-  const locationSummary = locationSummaryParts.join(' · ');
-
   return (
     <section className="bg-marble-blue border-b border-blue-300 relative" ref={verticalDrawerRef}>
       <div className="max-w-[1440px] mx-auto px-1.5 sm:px-2.5 lg:px-4 py-1">
-        {/* Horizontal Bar: Country · Video · View Posts · Publish Post */}
+        {/* Horizontal Bar: Account · Video · View Posts · Publish Post */}
         <div className="flex items-center gap-1 sm:gap-1.5 w-full" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-          {/* 1. Country / Location Button (Vertical Menu Trigger) */}
+          {/* 1. Personal Info / Account Button (swapped with Country button) */}
           <button
             type="button"
             onClick={() => {
+              setShowVerticalFranceDrawer(false);
               setShowPublishMenu(false);
-              setPostalDraft(location.postalCode ?? '');
-              setStreetDraft(location.street ?? '');
-              setShowVerticalFranceDrawer((prev) => !prev);
+              onOpenAccount?.();
             }}
-            aria-expanded={showVerticalFranceDrawer}
-            title={`${countryDisplayLabel}${locationSummary ? ` (${locationSummary})` : ''}`}
-            className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 h-7 bg-blue-700 hover:bg-blue-800 text-white text-[10px] sm:text-[11px] font-bold rounded-md border border-blue-800/40 shadow-xs transition-colors cursor-pointer"
+            title={userName?.trim() || t.guestUser}
+            aria-label={userName?.trim() || t.guestUser}
+            className="relative flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 h-7 bg-slate-800 hover:bg-slate-900 text-white text-[10px] sm:text-[11px] font-bold rounded-md border border-slate-950/40 shadow-xs transition-colors cursor-pointer"
           >
-            <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-            <span className="truncate">{countryDisplayLabel}</span>
-            {locationSummary && (
-              <span className="text-[10.5px] font-medium text-blue-100 hidden lg:inline truncate">
-                · {locationSummary}
+            <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+            <span className="truncate">{userName?.trim() || t.guestUser}</span>
+            {unreadInquiriesCount > 0 && (
+              <span className="px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold leading-none shrink-0">
+                {unreadInquiriesCount > 9 ? '9+' : unreadInquiriesCount}
               </span>
             )}
-            <ChevronDown
-              className={`w-3 h-3 shrink-0 transition-transform ${
-                showVerticalFranceDrawer ? 'rotate-180' : ''
-              }`}
-            />
           </button>
 
           {/* 2. Video / Reel Button (swapped from Header Row 2) */}
@@ -861,10 +869,10 @@ export function LocationBar({
         </div>
       </div>
 
-      {/* Collapsible Left Vertical Drawer: Country -> Region -> City -> Postal Code -> Neighborhood -> Street */}
+      {/* Collapsible Vertical Drawer: Country -> Region -> City -> Postal Code -> Neighborhood -> Street */}
       {showVerticalFranceDrawer && (
         <div
-          className="absolute start-2 top-full mt-1 w-80 max-w-[calc(100vw-1rem)] max-h-[80vh] overflow-y-auto overscroll-contain bg-white border border-blue-200 rounded-xl shadow-2xl p-3 z-50 space-y-2.5"
+          className="absolute end-2 top-full mt-1 w-80 max-w-[calc(100vw-1rem)] max-h-[80vh] overflow-y-auto overscroll-contain bg-white border border-blue-200 rounded-xl shadow-2xl p-3 z-50 space-y-2.5"
           dir={lang === 'ar' ? 'rtl' : 'ltr'}
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-2">

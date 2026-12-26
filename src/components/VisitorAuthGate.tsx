@@ -11,6 +11,7 @@ import {
   getDisplayLanguageOption,
   type DisplayLanguage,
 } from '../data/extraLanguages';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface VisitorAuthGateProps {
   t: Translations;
@@ -80,6 +81,7 @@ export function VisitorAuthGate({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <PWAInstallButton lang={lang} />
           {/* Language Selector */}
           <div className="relative">
             <button
