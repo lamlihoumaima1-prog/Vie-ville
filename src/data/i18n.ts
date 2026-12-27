@@ -328,6 +328,9 @@ export interface Translations {
   remindersEnableNotifBtn: string;
   remindersNotifEnabledBadge: string;
   remindersBadgeAdvanceNotice: string;
+  remindersAddToCalendarBtn: string;
+  remindersGoogleCalendarBtn: string;
+  remindersCalendarExportToast: string;
   cityAdminsButton: string;
   cityAdminsTitle: string;
   cityAdminsFilterPlaceholder: string;
@@ -792,6 +795,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     remindersEnableNotifBtn: 'Activer la sonnerie & notifications',
     remindersNotifEnabledBadge: 'Notifications & sonnerie actives ✓',
     remindersBadgeAdvanceNotice: 'Alerte :',
+    remindersAddToCalendarBtn: 'Ajouter au réveil & calendrier du téléphone (.ics)',
+    remindersGoogleCalendarBtn: 'Ajouter à Google Calendar',
+    remindersCalendarExportToast: 'Rendez-vous ajouté au calendrier avec alarme sonore.',
     cityAdminsButton: 'Administrations',
     cityAdminsTitle: 'Administrations & adresses',
     cityAdminsFilterPlaceholder: 'Filtrer (mairie, police, CAF...)',
@@ -1255,6 +1261,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     remindersEnableNotifBtn: 'تفعيل رنين وإشعارات الهاتف',
     remindersNotifEnabledBadge: 'رنين وإشعارات الهاتف مفعّلة ✓',
     remindersBadgeAdvanceNotice: 'تنبيه مسبق:',
+    remindersAddToCalendarBtn: 'إضافة لمنبّه وتقويم الهاتف ليرن وهو مغلق (.ics)',
+    remindersGoogleCalendarBtn: 'إضافة إلى تقويم Google',
+    remindersCalendarExportToast: 'تم تنزيل الموعد لضبط منبّه الهاتف ليرن حتى والتطبيق مغلق.',
     cityAdminsButton: 'إدارات المدينة',
     cityAdminsTitle: 'أسماء إدارات المدينة وعناوينها',
     cityAdminsFilterPlaceholder: 'تصفية (بلدية، شرطة، بريد...)',
@@ -1717,6 +1726,9 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     remindersEnableNotifBtn: 'Enable phone ring & notifications',
     remindersNotifEnabledBadge: 'Phone ring & notifications active ✓',
     remindersBadgeAdvanceNotice: 'Advance alert:',
+    remindersAddToCalendarBtn: 'Add to phone calendar & alarm (rings when closed)',
+    remindersGoogleCalendarBtn: 'Add to Google Calendar',
+    remindersCalendarExportToast: 'Appointment exported with phone alarm sound.',
     cityAdminsButton: 'City offices',
     cityAdminsTitle: 'City administrations & addresses',
     cityAdminsFilterPlaceholder: 'Filter (city hall, police...)',
