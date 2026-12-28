@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import {
   ALL_CITIES_VALUE,
-  formatSiretDisplay,
   type CategoryDefinition,
   type Language,
   type LocalPost,
@@ -118,7 +117,6 @@ export function DirectorySearchPanel({
         post.neighborhood,
         post.city,
         post.contactPhone,
-        post.siret,
         meta.label[lang],
       ]
         .join(' ')
@@ -437,9 +435,9 @@ export function DirectorySearchPanel({
                               <span className="font-semibold text-red-700">{biz.sector}</span>
                             )}
                             {biz.siret && (
-                              <span className="inline-flex items-center gap-1 font-mono tabular-nums text-emerald-700 font-semibold">
+                              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                                 <ShieldCheck className="w-3 h-3 shrink-0" />
-                                <span>{formatSiretDisplay(biz.siret)}</span>
+                                <span>{t.verifiedCompanyBadge}</span>
                               </span>
                             )}
                           </div>

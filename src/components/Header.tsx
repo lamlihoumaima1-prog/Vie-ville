@@ -9,6 +9,8 @@ import {
   Film,
   Globe2,
   LayoutGrid,
+  LogIn,
+  LogOut,
   Mail,
   MapPin,
   PhoneCall,
@@ -23,6 +25,7 @@ import {
   Fuel,
   Tag,
 } from 'lucide-react';
+import { HeaderGuardControl } from './HeaderGuardControl';
 import type {
   CategoryDefinition,
   FilterCategoryId,
@@ -70,6 +73,10 @@ interface HeaderProps {
   onOpenReels: () => void;
   onOpenAccount?: () => void;
   userName?: string;
+  userPhotoUrl?: string;
+  isSignedIn?: boolean;
+  onSignOut?: () => void;
+  onSignIn?: () => void;
   unreadInquiriesCount?: number;
   onOpenUtilityRates?: (section?: 'all' | 'energy' | 'internet' | 'fuel') => void;
   onSelectCategory?: (category: FilterCategoryId) => void;
@@ -121,6 +128,10 @@ export function Header({
   onOpenReels,
   onOpenAccount,
   userName,
+  userPhotoUrl,
+  isSignedIn = false,
+  onSignOut,
+  onSignIn,
   unreadInquiriesCount = 0,
   onOpenUtilityRates,
   onSelectCategory,
@@ -517,7 +528,130 @@ export function Header({
   return (
     <header className="bg-blue-400 border-b border-blue-500">
       <div className="max-w-[1440px] mx-auto px-2 sm:px-3 lg:px-4 py-1.5 flex flex-col gap-1.5">
-        {/* Row 1: Reminders & Expandable Universal Search & Language */}
+        {/* Top Security & Account Bar:
+            1) Logo & Name | 2) My Account | 3) Sign Out / In | 4) Language */}
+        <div
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          className="flex items-center justify-between gap-1.5 sm:gap-2 flex-nowrap min-w-0"
+        >
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-nowrap overflow-x-auto no-scrollbar">
+            {/* 1) Logo & App Name */}
+            <button
+              type="button"
+              onClick={() => onGoHome?.()}
+              className="inline-flex items-center gap-1 whitespace-nowrap min-w-0 cursor-pointer group shrink-0"
+            >
+              <span className="w-7 h-7 rounded-lg bg-white/90 text-black flex items-center justify-center group-hover:bg-white transition-colors shrink-0 shadow-xs">
+                <Globe2 className="w-4 h-4 text-blue-700" />
+              </span>
+              <span className="text-[12.5px] sm:text-[15px] font-bold tracking-tight text-slate-900 font-display truncate max-w-[92px] sm:max-w-none">
+                {t.brandName}
+              </span>
+            </button>
+
+            {/* 2) My Account Button (avatar/icon + name) */}
+            {onOpenAccount && (
+              <button
+                type="button"
+                onClick={onOpenAccount}
+                title={userName?.trim() || (lang === 'ar' ? 'حسابي' : 'Account')}
+                className="relative h-7 sm:h-8 px-1.5 sm:px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-900 border border-slate-300/80 shadow-xs text-[10.5px] sm:text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 max-w-[115px] sm:max-w-[170px]"
+              >
+                {userPhotoUrl ? (
+                  <img
+                    src={userPhotoUrl}
+                    alt=""
+                    className="w-4.5 h-4.5 rounded-full object-cover shrink-0 border border-slate-200"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <UserCircle2 className="w-4 h-4 text-indigo-700 shrink-0" />
+                )}
+                <span className="truncate">
+                  {userName?.trim() || (lang === 'ar' ? 'حسابي' : lang === 'en' ? 'Account' : 'Mon compte')}
+                </span>
+                {unreadInquiriesCount > 0 && (
+                  <span className="px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold leading-none shrink-0">
+                    {unreadInquiriesCount > 9 ? '9+' : unreadInquiriesCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* 3) Compact Sign Out / Sign In box right in front of Account */}
+            {isSignedIn ? (
+              <button
+                type="button"
+                onClick={() => onSignOut?.()}
+                className="h-7 sm:h-8 px-2 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-300/90 hover:border-rose-300 text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title={lang === 'ar' ? 'خروج' : lang === 'en' ? 'Sign out' : 'Déconnexion'}
+              >
+                <LogOut className="w-3 h-3 shrink-0" />
+                <span>{lang === 'ar' ? 'خروج' : lang === 'en' ? 'Sign out' : 'Sortir'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSignIn?.()}
+                className="h-7 sm:h-8 px-2 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-800 hover:text-indigo-800 border border-slate-300 text-[10.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-3 h-3 shrink-0" />
+                <span>{lang === 'ar' ? 'دخول' : lang === 'en' ? 'Sign in' : 'Entrer'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* 5) Compact Language Selector (AR / FR / EN) */}
+          <div className="relative shrink-0" ref={langMenuRef}>
+            <button
+              type="button"
+              onClick={() => setLangMenuOpen((prev) => !prev)}
+              aria-haspopup="listbox"
+              aria-expanded={langMenuOpen}
+              aria-label={activeLangOption.full}
+              title={activeLangOption.full}
+              className="inline-flex items-center gap-0.5 h-7 sm:h-8 px-2 bg-white hover:bg-slate-50 text-slate-900 text-[11px] font-bold rounded-lg border border-indigo-600/50 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span>{activeLangOption.short}</span>
+              <ChevronDown className="w-3 h-3 text-slate-700 shrink-0" />
+            </button>
+
+            {langMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Language"
+                className="absolute end-0 mt-1 w-40 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-50"
+              >
+                {DISPLAY_LANG_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    role="option"
+                    aria-selected={activeDisplayLang === opt.code}
+                    onClick={() => {
+                      if (onChangeDisplayLang) {
+                        onChangeDisplayLang(opt.code);
+                      } else {
+                        onChangeLang(opt.baseLang);
+                      }
+                      setLangMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-start transition-colors cursor-pointer ${
+                      activeDisplayLang === opt.code
+                        ? 'bg-blue-50 text-blue-700 font-bold'
+                        : 'text-slate-700 hover:bg-slate-50 font-medium'
+                    }`}
+                  >
+                    <span>{opt.full}</span>
+                    <span className="text-[10px] font-bold text-slate-400">{opt.short}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Reminders & Expandable Universal Search */}
         <div className="flex items-center gap-1.5 sm:gap-2 relative" dir="ltr">
           {/* Appointments & Reminders — shrinks to icon button when search expands */}
           <div
@@ -903,82 +1037,23 @@ export function Header({
               </div>
             )}
           </div>
-
-          {/* Compact Language Selector on Top Right (Row 1) */}
-          <div className="relative shrink-0" ref={langMenuRef}>
-            <button
-              type="button"
-              onClick={() => setLangMenuOpen((prev) => !prev)}
-              aria-haspopup="listbox"
-              aria-expanded={langMenuOpen}
-              aria-label={activeLangOption.full}
-              title={activeLangOption.full}
-              className="inline-flex items-center gap-0.5 h-8 px-1.5 bg-white hover:bg-slate-50 text-slate-900 text-[11px] font-bold rounded-lg border border-indigo-600/50 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <span>{activeLangOption.short}</span>
-              <ChevronDown className="w-3 h-3 text-slate-700 shrink-0" />
-            </button>
-
-            {langMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="Language"
-                className="absolute right-0 mt-1 w-40 max-h-72 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-xl py-1 z-50"
-              >
-                {DISPLAY_LANG_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.code}
-                    type="button"
-                    role="option"
-                    aria-selected={activeDisplayLang === opt.code}
-                    onClick={() => {
-                      if (onChangeDisplayLang) {
-                        onChangeDisplayLang(opt.code);
-                      } else {
-                        onChangeLang(opt.baseLang);
-                      }
-                      setLangMenuOpen(false);
-                    }}
-                    className={`w-full px-3 py-1.5 text-xs flex items-center justify-between gap-2 text-start transition-colors cursor-pointer ${
-                      activeDisplayLang === opt.code
-                        ? 'bg-blue-50 text-blue-700 font-bold'
-                        : 'text-slate-700 hover:bg-slate-50 font-medium'
-                    }`}
-                  >
-                    <span>{opt.full}</span>
-                    <span className="text-[10px] font-bold text-slate-400">{opt.short}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
 
-        {/* Row 2: Brand + Compact Services + Compact My Addresses + Account + Emergency (single line) */}
-        <div className="flex items-center justify-between gap-1 sm:gap-2 flex-nowrap min-w-0">
-          <div className="flex items-center gap-1 min-w-0 shrink">
-            <button
-              type="button"
-              onClick={() => onGoHome?.()}
-              className="inline-flex items-center gap-1 whitespace-nowrap min-w-0 cursor-pointer group"
-            >
-              <span className="w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-lg bg-white/85 text-black flex items-center justify-center group-hover:bg-white transition-colors shrink-0">
-                <Globe2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-700" />
-              </span>
-              <span className="text-[12.5px] sm:text-[15px] font-bold tracking-tight text-slate-900 font-display truncate max-w-[105px] sm:max-w-none">
-                {t.brandName}
-              </span>
-            </button>
-          </div>
+        {/* Row 3: Guard Control attached right beside Quick Services + Mes Choix + Location + Emergency + PWA */}
+        <div
+          dir={lang === 'ar' ? 'rtl' : 'ltr'}
+          className="flex items-center justify-between gap-1 sm:gap-1.5 flex-nowrap min-w-0"
+        >
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-nowrap min-w-0 w-full justify-start sm:justify-end">
+            <HeaderGuardControl lang={lang} />
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-nowrap">
             {/* The Unified "الخدمات" (Services) Button */}
             <button
               type="button"
               onClick={onOpenServices}
               title={t.servicesDrawerSubtitle}
               aria-label={t.servicesButton}
-              className="h-7 px-2 sm:px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-white text-[10.5px] sm:text-xs font-bold inline-flex items-center gap-1 shadow-sm border border-slate-700/60 transition-all cursor-pointer group whitespace-nowrap shrink-0"
+              className="h-7 px-1.5 sm:px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-white text-[10px] sm:text-xs font-bold inline-flex items-center gap-1 shadow-sm border border-slate-700/60 transition-all cursor-pointer group whitespace-nowrap shrink-0"
             >
               <LayoutGrid className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 group-hover:rotate-12 transition-transform shrink-0" />
               <span>{t.servicesButton}</span>
@@ -999,14 +1074,14 @@ export function Header({
                     : 'Mes Choix — mes entreprises et services'
               }
               aria-label="Mes Choix"
-              className="h-7 px-1.5 sm:px-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 shadow-sm border border-indigo-900/40 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="h-7 px-1.5 sm:px-2 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[9.5px] sm:text-[11px] font-bold inline-flex items-center gap-1 shadow-sm border border-indigo-900/40 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <BookmarkCheck className="w-3 h-3 text-indigo-100 shrink-0" />
               <span>Mes Choix</span>
             </button>
 
-            {/* Country / Location Selector (swapped into Account's spot beside Mes Choix) */}
-            {onToggleLocationDrawer && location ? (
+            {/* Country / Location Selector */}
+            {onToggleLocationDrawer && location && (
               <button
                 type="button"
                 data-location-drawer-trigger="true"
@@ -1014,7 +1089,7 @@ export function Header({
                 aria-expanded={locationDrawerOpen}
                 title={countryDisplayLabel}
                 aria-label={countryDisplayLabel}
-                className="h-7 inline-flex items-center gap-1 px-2 sm:px-2.5 bg-blue-700 hover:bg-blue-800 text-white text-[10px] sm:text-[11px] font-bold rounded-lg border border-blue-900/40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[115px] sm:max-w-[160px]"
+                className="h-7 inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2.5 bg-blue-700 hover:bg-blue-800 text-white text-[9.5px] sm:text-[11px] font-bold rounded-lg border border-blue-900/40 shadow-xs transition-colors whitespace-nowrap shrink min-w-0 cursor-pointer max-w-[88px] sm:max-w-[160px]"
               >
                 <MapPin className="w-3 h-3 shrink-0" />
                 <span className="truncate">{countryDisplayLabel}</span>
@@ -1024,23 +1099,6 @@ export function Header({
                   }`}
                 />
               </button>
-            ) : (
-              onOpenAccount && (
-                <button
-                  type="button"
-                  onClick={onOpenAccount}
-                  title={userName?.trim() || t.guestUser}
-                  aria-label={userName?.trim() || t.guestUser}
-                  className="relative h-7 inline-flex items-center gap-1 px-2 sm:px-2.5 bg-slate-800 hover:bg-slate-900 text-white text-[10px] sm:text-[11px] font-bold rounded-lg border border-slate-950/40 shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[115px] sm:max-w-[160px]"
-                >
-                  <span className="truncate">{userName?.trim() || t.guestUser}</span>
-                  {unreadInquiriesCount > 0 && (
-                    <span className="px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold leading-none shrink-0">
-                      {unreadInquiriesCount > 9 ? '9+' : unreadInquiriesCount}
-                    </span>
-                  )}
-                </button>
-              )
             )}
 
             {/* Quick Emergency Aid */}

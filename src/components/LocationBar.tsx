@@ -10,7 +10,6 @@ import {
   Route,
   Search,
   SquarePen,
-  User,
   Users,
   X,
 } from 'lucide-react';
@@ -88,9 +87,6 @@ export function LocationBar({
   onSelectPublishCategory,
   drawerOpen,
   onDrawerOpenChange,
-  onOpenAccount,
-  userName,
-  unreadInquiriesCount = 0,
 }: LocationBarProps) {
   const [countries, setCountries] = useState<GeoCountryOption[]>(() => getInitialCountries());
   const [regions, setRegions] = useState<GeoRegionOption[]>(() =>
@@ -139,6 +135,7 @@ export function LocationBar({
   const verticalDrawerRef = useRef<HTMLDivElement | null>(null);
   const [showPublishMenu, setShowPublishMenu] = useState(false);
   const [activePublishMenuRole, setActivePublishMenuRole] = useState<EntryMode | null>(null);
+  const [showVideoRolePrompt, setShowVideoRolePrompt] = useState(false);
   const publishMenuRef = useRef<HTMLDivElement | null>(null);
 
   // 1. Load all countries worldwide
@@ -594,30 +591,9 @@ export function LocationBar({
   return (
     <section className="bg-marble-blue border-b border-blue-300 relative" ref={verticalDrawerRef}>
       <div className="max-w-[1440px] mx-auto px-1.5 sm:px-2.5 lg:px-4 py-1">
-        {/* Horizontal Bar: Account · Video · View Posts · Publish Post */}
+        {/* Horizontal Bar: Video · View Posts · Publish Post */}
         <div className="flex items-center gap-1 sm:gap-1.5 w-full" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-          {/* 1. Personal Info / Account Button (swapped with Country button) */}
-          <button
-            type="button"
-            onClick={() => {
-              setShowVerticalFranceDrawer(false);
-              setShowPublishMenu(false);
-              onOpenAccount?.();
-            }}
-            title={userName?.trim() || t.guestUser}
-            aria-label={userName?.trim() || t.guestUser}
-            className="relative flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 h-7 bg-slate-800 hover:bg-slate-900 text-white text-[10px] sm:text-[11px] font-bold rounded-md border border-slate-950/40 shadow-xs transition-colors cursor-pointer"
-          >
-            <User className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-            <span className="truncate">{userName?.trim() || t.guestUser}</span>
-            {unreadInquiriesCount > 0 && (
-              <span className="px-1 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-extrabold leading-none shrink-0">
-                {unreadInquiriesCount > 9 ? '9+' : unreadInquiriesCount}
-              </span>
-            )}
-          </button>
-
-          {/* 2. Video / Reel Button (swapped from Header Row 2) */}
+          {/* 1. Video / Reel Button */}
           <button
             type="button"
             onClick={() => {
@@ -706,9 +682,10 @@ export function LocationBar({
                     type="button"
                     role="menuitem"
                     aria-expanded={activePublishMenuRole === 'civil'}
-                    onClick={() =>
-                      setActivePublishMenuRole((prev) => (prev === 'civil' ? null : 'civil'))
-                    }
+                    onClick={() => {
+                      setShowVideoRolePrompt(false);
+                      setActivePublishMenuRole((prev) => (prev === 'civil' ? null : 'civil'));
+                    }}
                     className={`min-h-[86px] p-2.5 flex flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer group ${
                       activePublishMenuRole === 'civil'
                         ? 'bg-blue-600 text-white'
@@ -742,9 +719,10 @@ export function LocationBar({
                     type="button"
                     role="menuitem"
                     aria-expanded={activePublishMenuRole === 'pro'}
-                    onClick={() =>
-                      setActivePublishMenuRole((prev) => (prev === 'pro' ? null : 'pro'))
-                    }
+                    onClick={() => {
+                      setShowVideoRolePrompt(false);
+                      setActivePublishMenuRole((prev) => (prev === 'pro' ? null : 'pro'));
+                    }}
                     className={`min-h-[86px] p-2.5 flex flex-col items-center justify-center gap-1.5 text-center transition-colors cursor-pointer group ${
                       activePublishMenuRole === 'pro'
                         ? 'bg-red-600 text-white'
@@ -775,15 +753,15 @@ export function LocationBar({
                   </button>
                 </div>
 
-                {/* Row 1b: Dedicated Publish Video button */}
-                <div className="border-t border-slate-200 p-1.5 bg-fuchsia-50/70">
+                {/* Row 1b: Dedicated Publish Video button — asks Particulier vs Professionnel */}
+                <div className="border-t border-slate-200 p-1.5 bg-fuchsia-50/70 space-y-1.5">
                   <button
                     type="button"
                     role="menuitem"
+                    aria-expanded={showVideoRolePrompt}
                     onClick={() => {
-                      setShowPublishMenu(false);
                       setActivePublishMenuRole(null);
-                      onSelectPublishCategory('civil', 'reels');
+                      setShowVideoRolePrompt((prev) => !prev);
                     }}
                     className="w-full h-10 px-3 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
                   >
@@ -795,7 +773,66 @@ export function LocationBar({
                           ? 'Publish Video'
                           : 'Publier une vidéo'}
                     </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        showVideoRolePrompt ? 'rotate-180' : 'opacity-80'
+                      }`}
+                    />
                   </button>
+
+                  {showVideoRolePrompt && (
+                    <div className="rounded-lg border border-fuchsia-200 bg-white p-2 space-y-1.5">
+                      <div className="text-[11px] font-bold text-center text-slate-700">
+                        {lang === 'ar'
+                          ? 'هل النشر بارتيكلي أم بروفيسيونال؟'
+                          : lang === 'en'
+                            ? 'Publish as Private or Professional?'
+                            : 'Publier en Particulier ou Professionnel ?'}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowVideoRolePrompt(false);
+                            setShowPublishMenu(false);
+                            setActivePublishMenuRole(null);
+                            onSelectPublishCategory('civil', 'reels');
+                          }}
+                          className="h-9 px-2 rounded-lg bg-blue-50 hover:bg-blue-600 border border-blue-200 text-blue-900 hover:text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Users className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {lang === 'ar'
+                              ? 'بارتيكلي'
+                              : lang === 'en'
+                                ? 'Private'
+                                : 'Particulier'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowVideoRolePrompt(false);
+                            setShowPublishMenu(false);
+                            setActivePublishMenuRole(null);
+                            onSelectPublishCategory('pro', 'reels');
+                          }}
+                          className="h-9 px-2 rounded-lg bg-red-50 hover:bg-red-600 border border-red-200 text-red-900 hover:text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            {lang === 'ar'
+                              ? 'بروفيسيونال'
+                              : lang === 'en'
+                                ? 'Pro'
+                                : 'Professionnel'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Row 2: Field / Category list revealed directly underneath the chosen Annonce box */}

@@ -1287,6 +1287,13 @@ export function PostComposer({
                       : 'border-amber-300 focus:border-amber-600'
                   }`}
                 />
+                <p className="text-[11px] text-slate-600 leading-snug">
+                  {lang === 'ar'
+                    ? 'سري: يُستخدم رقم SIRET للتحقق الداخلي من طرف التطبيق فقط ولا يظهر للعموم.'
+                    : lang === 'en'
+                      ? 'Private: your SIRET number is used only by the app for verification and is never shown publicly.'
+                      : 'Confidentiel : le numéro SIRET est utilisé uniquement par l’application pour vérification et n’est jamais affiché au public.'}
+                </p>
               </div>
             )}
 

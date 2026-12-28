@@ -22,7 +22,6 @@ import {
 } from '../utils/contactRelay';
 import {
   POST_DOMAIN_OPTIONS,
-  formatSiretDisplay,
   type CategoryDefinition,
   type Language,
   type LocalPost,
@@ -252,19 +251,6 @@ export function PostFeedCard({
             />
             <span>
               {isAdminCodeBadge ? t.verifiedAdminCodeBadge : t.verifiedCompanyBadge}
-            </span>
-            <span
-              aria-hidden="true"
-              className={isAdminCodeBadge ? 'text-blue-400' : 'text-emerald-400'}
-            >
-              ·
-            </span>
-            <span
-              className={`font-mono tabular-nums font-medium ${
-                isAdminCodeBadge ? 'text-blue-900' : 'text-emerald-900'
-              }`}
-            >
-              {formatSiretDisplay(post.siret)}
             </span>
           </div>
         );

@@ -119,7 +119,16 @@ import {
 import { VisitorAuthGate } from './components/VisitorAuthGate';
 import { SmartGuardGate } from './components/SmartGuardGate';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { OPEN_PROFILE_EVENT } from './utils/smartGuardPin';
+import {
+  GUARD_FORCE_RELOCK_EVENT,
+  OPEN_PROFILE_EVENT,
+  clearSessionUnlockProof,
+  isAnyProtectionEnabled,
+  loadGuardConfig,
+  loadLocalAccountProfile,
+  loadStep2Done,
+  saveStep2Done,
+} from './utils/smartGuardPin';
 
 const STORAGE_LANG_KEY = 'amigo_local_lang';
 const STORAGE_LOC_KEY = 'amigo_local_location';
@@ -276,17 +285,19 @@ function AmigoLocalApp({
   const [pageMode, setPageMode] = useState<'browse' | 'publish'>('browse');
   const [sidebarCategoriesOpen, setSidebarCategoriesOpen] = useState(false);
   const [publishRoleChosen, setPublishRoleChosen] = useState<EntryMode | null>(null);
+  const [videoRolePromptOpen, setVideoRolePromptOpen] = useState(false);
   const [healthGardeFilter, setHealthGardeFilter] = useState<'all' | 'doctor' | 'pharmacy'>('all');
 
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [step2Done, setStep2Done] = useState(false);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
 
   useEffect(() => {
     if (!onGuardAccountChange) return;
     onGuardAccountChange({
       lang,
-      isSignedIn: Boolean(authUser),
+      isSignedIn: Boolean(authUser && step2Done),
       fullName: profile?.fullName || authUser?.displayName || '',
       phone: profile?.phone || '',
       email: profile?.email || authUser?.email || '',
@@ -302,6 +313,7 @@ function AmigoLocalApp({
     onGuardAccountChange,
     lang,
     authUser,
+    step2Done,
     profile?.fullName,
     profile?.phone,
     profile?.email,
@@ -663,15 +675,27 @@ function AmigoLocalApp({
             }
           }
 
+          let resolvedStep2Done = loadStep2Done(user.uid);
+          const localAccount = loadLocalAccountProfile(user.uid);
+
           if (privSnap.exists()) {
             const priv = privSnap.data();
             const pub = pubSnap.exists() ? pubSnap.data() : {};
-            const loadedName = String(priv.fullName ?? user.displayName ?? '');
-            const loadedPhone = String(priv.phone ?? '');
+            const loadedName = String(priv.fullName ?? localAccount?.fullName ?? user.displayName ?? '');
+            const loadedPhone = String(priv.phone ?? localAccount?.phone ?? '');
             const loadedPostal = String(priv.postalAddress ?? draftPostalRef.current ?? '');
             const loadedCountry = String(pub.country ?? DEFAULT_LOCATION.country);
             const loadedRegion = String(pub.region ?? DEFAULT_LOCATION.region);
             const loadedCity = String(pub.city ?? DEFAULT_LOCATION.city);
+            if (loadedName.trim().length > 0 && loadedPhone.replace(/\D/g, '').length >= 4) {
+              resolvedStep2Done = true;
+              saveStep2Done(user.uid, {
+                fullName: loadedName.trim(),
+                phone: loadedPhone.trim(),
+                email: String(priv.email ?? user.email ?? ''),
+                completedAt: localAccount?.completedAt ?? Date.now(),
+              });
+            }
             if (!isOwnerSuperAdmin && !hasAllowlistAdminDoc && roles.mairie) {
               roles.adminCountry = loadedCountry;
               roles.adminRegion = loadedRegion;
@@ -706,8 +730,13 @@ function AmigoLocalApp({
             setDraftRegion(loadedRegion);
             setDraftCity(loadedCity);
           } else {
-            const candidateName = (draftNameRef.current || user.displayName || '').trim();
-            const candidatePhone = draftPhoneRef.current.trim();
+            const candidateName = (
+              localAccount?.fullName ||
+              draftNameRef.current ||
+              user.displayName ||
+              ''
+            ).trim();
+            const candidatePhone = (localAccount?.phone || draftPhoneRef.current || '').trim();
             const candidatePostal = draftPostalRef.current.trim();
             const candidateCountry = draftCountryRef.current.trim() || DEFAULT_LOCATION.country;
             const candidateRegion = draftRegionRef.current.trim() || DEFAULT_LOCATION.region;
@@ -736,6 +765,13 @@ function AmigoLocalApp({
                 candidateRegion,
                 candidateCity
               );
+              resolvedStep2Done = true;
+              saveStep2Done(user.uid, {
+                fullName: candidateName,
+                phone: candidatePhone,
+                email: user.email,
+                completedAt: localAccount?.completedAt ?? Date.now(),
+              });
             } else {
               const fallbackName = candidateName || user.displayName || '';
               setProfile({
@@ -755,6 +791,7 @@ function AmigoLocalApp({
               setDraftPostalAddress(candidatePostal);
             }
           }
+          setStep2Done(resolvedStep2Done);
           setVerifiedRoles(roles);
           setIsOfficialAdmin(roles.mairie);
           setOfficialAgencyDefault(roles.agencyName);
@@ -772,6 +809,7 @@ function AmigoLocalApp({
           handleFirestoreError(error, OperationType.GET, `users/${user.uid}/private/profile`);
         }
       } else {
+        setStep2Done(false);
         setProfile(null);
         setIsOfficialAdmin(false);
         setOfficialAgencyDefault('');
@@ -1276,6 +1314,10 @@ function AmigoLocalApp({
   const handleSignIn = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
+      if (isAnyProtectionEnabled(loadGuardConfig())) {
+        clearSessionUnlockProof();
+        window.dispatchEvent(new CustomEvent(GUARD_FORCE_RELOCK_EVENT));
+      }
     } catch {
       showToast('err', t.errAuthPopup);
     }
@@ -1283,12 +1325,87 @@ function AmigoLocalApp({
 
   const handleSignOut = async () => {
     try {
+      clearSessionUnlockProof();
+      window.dispatchEvent(new CustomEvent(GUARD_FORCE_RELOCK_EVENT));
+      setStep2Done(false);
+      setAccountModalOpen(false);
       await firebaseSignOut(auth);
       setComposerOpen(false);
       setEditingPost(null);
     } catch {
       showToast('err', t.errGeneric);
     }
+  };
+
+  const handleCompleteStep2 = async (fullName: string, phone: string) => {
+    if (!authUser) return;
+    const trimmedName = fullName.trim();
+    const trimmedPhone = phone.trim();
+    const email = authUser.email ?? '';
+    saveStep2Done(authUser.uid, {
+      fullName: trimmedName,
+      phone: trimmedPhone,
+      email,
+      completedAt: Date.now(),
+    });
+    setDraftName(trimmedName);
+    setDraftPhone(trimmedPhone);
+    const candidatePostal = draftPostalRef.current.trim() || profile?.postalAddress || '';
+    const candidateCountry = draftCountryRef.current.trim() || profile?.country || DEFAULT_LOCATION.country;
+    const candidateRegion = draftRegionRef.current.trim() || profile?.region || DEFAULT_LOCATION.region;
+    const candidateCity = draftCityRef.current.trim() || profile?.city || DEFAULT_LOCATION.city;
+    setProfile((prev) => ({
+      uid: authUser.uid,
+      fullName: trimmedName,
+      phone: trimmedPhone,
+      email,
+      postalAddress: prev?.postalAddress ?? candidatePostal,
+      preferredLang: prev?.preferredLang ?? lang,
+      country: prev?.country ?? candidateCountry,
+      region: prev?.region ?? candidateRegion,
+      city: prev?.city ?? candidateCity,
+      neighborhood: prev?.neighborhood ?? ALL_NEIGHBORHOODS_VALUE,
+      firstName: prev?.firstName,
+      lastName: prev?.lastName,
+      simCardNumber: prev?.simCardNumber,
+      phoneVerifyCode: prev?.phoneVerifyCode,
+      netLineCode: prev?.netLineCode,
+      deviceVerified: prev?.deviceVerified,
+      deviceSerial: prev?.deviceSerial,
+      networkId: prev?.networkId,
+      geoVerified: prev?.geoVerified,
+      pairedPhoneSerial: prev?.pairedPhoneSerial,
+    }));
+    // Sync to Firestore only when fields satisfy firestore.rules constraints
+    if (
+      email &&
+      trimmedName.length >= FIELD_LIMITS.nameMin &&
+      trimmedName.length <= FIELD_LIMITS.nameMax &&
+      PHONE_REGEX.test(trimmedPhone) &&
+      candidatePostal.length >= FIELD_LIMITS.postalAddressMin &&
+      candidatePostal.length <= FIELD_LIMITS.postalAddressMax &&
+      candidateRegion !== ALL_REGIONS_CONST &&
+      candidateCity !== ALL_CITIES_VALUE
+    ) {
+      try {
+        await writeUserProfile(
+          authUser,
+          trimmedName,
+          trimmedPhone,
+          candidatePostal,
+          candidateCountry,
+          candidateRegion,
+          candidateCity
+        );
+      } catch {
+        // Local profile already saved; avoid blocking onboarding if Firestore write fails
+      }
+    }
+    if (isAnyProtectionEnabled(loadGuardConfig())) {
+      clearSessionUnlockProof();
+      window.dispatchEvent(new CustomEvent(GUARD_FORCE_RELOCK_EVENT));
+    }
+    setStep2Done(true);
   };
 
   const handleSaveProfile = async (
@@ -1651,6 +1768,7 @@ function AmigoLocalApp({
   };
 
   const handleChoosePublishRole = (role: EntryMode) => {
+    setVideoRolePromptOpen(false);
     setEntryMode(role);
     setPublishRoleChosen(role);
     setPageMode('publish');
@@ -1824,6 +1942,26 @@ function AmigoLocalApp({
         onChangeLang={(code) => handleChangeDisplayLang(code)}
         onChangeDisplayLang={handleChangeDisplayLang}
         onSignIn={handleSignIn}
+        step="google_signin"
+      />
+    );
+  }
+
+  if (!step2Done) {
+    return (
+      <VisitorAuthGate
+        t={t}
+        lang={lang}
+        displayLang={displayLang}
+        onChangeLang={(code) => handleChangeDisplayLang(code)}
+        onChangeDisplayLang={handleChangeDisplayLang}
+        onSignIn={handleSignIn}
+        step="complete_account"
+        signedInEmail={authUser.email || ''}
+        initialFullName={draftName || profile?.fullName || authUser.displayName || ''}
+        initialPhone={draftPhone || profile?.phone || ''}
+        onCompleteStep2={handleCompleteStep2}
+        onSwitchAccount={handleSignOut}
       />
     );
   }
@@ -1855,6 +1993,10 @@ function AmigoLocalApp({
           }}
           onOpenAccount={() => setAccountModalOpen(true)}
           userName={profile?.fullName?.trim() || authUser?.displayName?.trim() || draftName.trim()}
+          userPhotoUrl={authUser.photoURL ?? ''}
+          isSignedIn={Boolean(authUser)}
+          onSignOut={() => void handleSignOut()}
+          onSignIn={() => void handleSignIn()}
           unreadInquiriesCount={unreadInquiriesCount}
           onOpenUtilityRates={(section = 'all') => {
             setUtilityRatesSection(section);
@@ -2038,7 +2180,8 @@ function AmigoLocalApp({
 
                   <button
                     type="button"
-                    onClick={() => handleSelectPublishCategory('civil', 'reels')}
+                    aria-expanded={videoRolePromptOpen}
+                    onClick={() => setVideoRolePromptOpen((prev) => !prev)}
                     className="group p-4 sm:p-5 rounded-xl border-2 border-fuchsia-300 bg-fuchsia-50/70 hover:bg-fuchsia-600 hover:border-fuchsia-700 text-start transition-all cursor-pointer flex items-start gap-3"
                   >
                     <span className="w-11 h-11 rounded-xl bg-fuchsia-600 text-white group-hover:bg-white group-hover:text-fuchsia-700 flex items-center justify-center shrink-0 transition-colors">
@@ -2062,6 +2205,54 @@ function AmigoLocalApp({
                     </span>
                   </button>
                 </div>
+
+                {videoRolePromptOpen && (
+                  <div className="rounded-xl border-2 border-fuchsia-200 bg-fuchsia-50/60 p-4 space-y-3">
+                    <div className="text-sm font-bold text-slate-900">
+                      {lang === 'ar'
+                        ? 'هل تريد نشر الفيديو كـ بارتيكلي (فرد) أم بروفيسيونال (مهني)؟'
+                        : lang === 'en'
+                          ? 'Do you want to publish this video as Private or Professional?'
+                          : 'Souhaitez-vous publier cette vidéo en Particulier ou Professionnel ?'}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md mx-auto">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVideoRolePromptOpen(false);
+                          handleSelectPublishCategory('civil', 'reels');
+                        }}
+                        className="h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Users className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'ar'
+                            ? 'بارتيكلي (فرد)'
+                            : lang === 'en'
+                              ? 'Private'
+                              : 'Particulier'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVideoRolePromptOpen(false);
+                          handleSelectPublishCategory('pro', 'reels');
+                        }}
+                        className="h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Briefcase className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'ar'
+                            ? 'بروفيسيونال (مهني)'
+                            : lang === 'en'
+                              ? 'Professional'
+                              : 'Professionnel'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </section>
             ) : (
               <>

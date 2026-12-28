@@ -3,8 +3,11 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
+  Fingerprint,
   Globe2,
   KeyRound,
   Laptop,
@@ -23,12 +26,25 @@ import {
 } from 'lucide-react';
 import {
   GUARD_PIN_UPDATED_EVENT,
+  applyProtectionMode,
+  clearAppPin,
+  emitGuardConfigUpdated,
+  hasAppPin,
   hasRegisteredPersonalPin,
+  isBiometricSupported,
   loadGuardConfig,
+  registerBiometric,
+  requestCurrentPosition,
+  saveAppPin,
+  saveGuardConfig,
   savePersonalPinFromProfile,
   verifyPersonalPin,
+  writeSessionUnlockProof,
+  type GuardConfig,
   type PinSymbolOrder,
+  type ProtectionMode,
 } from '../utils/smartGuardPin';
+import { BarcodePassCard } from './BarcodePassCard';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ALL_CITIES_VALUE,
@@ -198,9 +214,24 @@ export function AuthProfileCard({
     text: string;
   } | null>(null);
 
+  // Protection mode cards + collapsible extra protections state
+  const [guardCfg, setGuardCfg] = useState<GuardConfig>(() => loadGuardConfig());
+  const [extraProtOpen, setExtraProtOpen] = useState(false);
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeFeedback, setModeFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [vaultPinInput, setVaultPinInput] = useState('');
+  const [vaultPinConfirm, setVaultPinConfirm] = useState('');
+  const [vaultPinFeedback, setVaultPinFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioFeedback, setBioFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [gpsProtBusy, setGpsProtBusy] = useState(false);
+  const [gpsProtFeedback, setGpsProtFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   useEffect(() => {
     const refreshPinStatus = () => {
-      setHasProfileGuardPin(hasRegisteredPersonalPin(loadGuardConfig()));
+      const fresh = loadGuardConfig();
+      setGuardCfg(fresh);
+      setHasProfileGuardPin(hasRegisteredPersonalPin(fresh));
     };
     refreshPinStatus();
     window.addEventListener(GUARD_PIN_UPDATED_EVENT, refreshPinStatus);
@@ -590,6 +621,618 @@ export function AuthProfileCard({
       setSavingGuardPin(false);
     }
   };
+
+  const handleSelectProtectionMode = async (mode: ProtectionMode) => {
+    setModeFeedback(null);
+    setModeBusy(true);
+    try {
+      const res = await applyProtectionMode({
+        mode,
+        email: authUser?.email || profile?.email || '',
+        phone: draftPhone || profile?.phone || '',
+        postalAddress: draftPostalAddress || profile?.postalAddress || '',
+        userName: draftName || profile?.fullName || authUser?.displayName || '',
+        appName: 'Vie&Ville',
+      });
+      if (!res.ok && res.error === 'app_pin_required') {
+        setExtraProtOpen(true);
+        setModeFeedback({
+          type: 'err',
+          text:
+            lang === 'ar'
+              ? 'احفظ أولاً كود التطبيق الشخصي (4 أرقام) بالأسفل ثم اختر «مود كود التطبيق».'
+              : lang === 'en'
+                ? 'Save your 4-digit personal App PIN below first, then select App Code mode.'
+                : 'Enregistrez d’abord votre code personnel (4 chiffres) ci-dessous avant d’activer ce mode.',
+        });
+        return;
+      }
+      setGuardCfg(res.config);
+      writeSessionUnlockProof(res.config);
+      emitGuardConfigUpdated();
+      const label =
+        mode === 'guard_code'
+          ? lang === 'ar'
+            ? 'مود جينيور (قفل تلقائي كل 10 دقائق)'
+            : lang === 'en'
+              ? 'Junior mode (10-min auto-lock)'
+              : 'Mode Junior (verrouillage 10 min)'
+          : mode === 'guard_biometric'
+            ? lang === 'ar'
+              ? res.bioStatus === 'registered'
+                ? 'مود سينيور · البصمة مفعّلة'
+                : 'مود سينيور (وضع مريح دائم)'
+              : lang === 'en'
+                ? res.bioStatus === 'registered'
+                  ? 'Senior mode · Biometric enabled'
+                  : 'Senior mode (keep open)'
+                : res.bioStatus === 'registered'
+                  ? 'Mode Senior · Biométrie active'
+                  : 'Mode Senior (ouvert continu)'
+            : lang === 'ar'
+              ? 'مود كود التطبيق فقط'
+              : lang === 'en'
+                ? 'App PIN Only mode'
+                : 'Mode Code App uniquement';
+      setModeFeedback({ type: 'ok', text: `${label} ✓` });
+    } finally {
+      setModeBusy(false);
+    }
+  };
+
+  const handleSaveVaultPin = async () => {
+    setVaultPinFeedback(null);
+    const d1 = vaultPinInput.replace(/\D/g, '').slice(0, 4);
+    const d2 = vaultPinConfirm.replace(/\D/g, '').slice(0, 4);
+    if (d1.length !== 4) {
+      setVaultPinFeedback({
+        type: 'err',
+        text:
+          lang === 'ar'
+            ? 'أدخل 4 أرقام بالضبط.'
+            : lang === 'en'
+              ? 'Enter exactly 4 digits.'
+              : 'Entrez exactement 4 chiffres.',
+      });
+      return;
+    }
+    if (d2 && d1 !== d2) {
+      setVaultPinFeedback({
+        type: 'err',
+        text:
+          lang === 'ar'
+            ? 'الرقمان غير متطابقين.'
+            : lang === 'en'
+              ? 'PINs do not match.'
+              : 'Les codes ne correspondent pas.',
+      });
+      return;
+    }
+    const updated = await saveAppPin(d1, authUser?.email || profile?.email || '');
+    setGuardCfg(updated);
+    setVaultPinInput('');
+    setVaultPinConfirm('');
+    setVaultPinFeedback({
+      type: 'ok',
+      text:
+        lang === 'ar'
+          ? 'تم حفظ رمز القفل الشخصي مشفّراً ✓'
+          : lang === 'en'
+            ? 'Vault PIN saved securely ✓'
+            : 'Code PIN enregistré (chiffré) ✓',
+    });
+  };
+
+  const handleRemoveVaultPin = () => {
+    const updated = clearAppPin();
+    setGuardCfg(updated);
+    setVaultPinFeedback({
+      type: 'ok',
+      text:
+        lang === 'ar'
+          ? 'تمت إزالة رمز القفل الشخصي.'
+          : lang === 'en'
+            ? 'Vault PIN removed.'
+            : 'Code PIN supprimé.',
+    });
+  };
+
+  const handleToggleBiometric = async () => {
+    setBioFeedback(null);
+    if (guardCfg.biometricCredId) {
+      const next: GuardConfig = { ...guardCfg, biometricCredId: '' };
+      saveGuardConfig(next);
+      writeSessionUnlockProof(next);
+      emitGuardConfigUpdated();
+      setGuardCfg(next);
+      setBioFeedback({
+        type: 'ok',
+        text:
+          lang === 'ar'
+            ? 'تم إلغاء ربط البصمة.'
+            : lang === 'en'
+              ? 'Biometric unlinked.'
+              : 'Biométrie déliée.',
+      });
+      return;
+    }
+    if (!isBiometricSupported()) {
+      setBioFeedback({
+        type: 'err',
+        text:
+          lang === 'ar'
+            ? 'البصمة غير مدعومة على هذا الجهاز أو المتصفح.'
+            : lang === 'en'
+              ? 'Biometrics not supported on this device/browser.'
+              : 'Biométrie non prise en charge sur cet appareil.',
+      });
+      return;
+    }
+    setBioBusy(true);
+    try {
+      const reg = await registerBiometric(
+        draftName || profile?.fullName || authUser?.displayName || 'User',
+        'Vie&Ville'
+      );
+      if (!reg.ok) {
+        setBioFeedback({
+          type: 'err',
+          text:
+            lang === 'ar'
+              ? 'تعذر تفعيل البصمة في هذا المتصفح (جرب على الهاتف عبر HTTPS).'
+              : lang === 'en'
+                ? 'Could not register biometric passkey here.'
+                : 'Impossible d’enregistrer la biométrie ici.',
+        });
+        return;
+      }
+      const next: GuardConfig = { ...guardCfg, biometricCredId: reg.credId };
+      saveGuardConfig(next);
+      writeSessionUnlockProof(next);
+      emitGuardConfigUpdated();
+      setGuardCfg(next);
+      setBioFeedback({
+        type: 'ok',
+        text:
+          lang === 'ar'
+            ? 'تم تفعيل وربط البصمة البيومترية للجهاز ✓'
+            : lang === 'en'
+              ? 'Device biometric linked ✓'
+              : 'Biométrie liée avec succès ✓',
+      });
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleToggleGpsGeofence = async () => {
+    setGpsProtFeedback(null);
+    if (guardCfg.locationLockEnabled) {
+      const next: GuardConfig = { ...guardCfg, locationLockEnabled: false };
+      saveGuardConfig(next);
+      writeSessionUnlockProof(next);
+      emitGuardConfigUpdated();
+      setGuardCfg(next);
+      setGpsProtFeedback({
+        type: 'ok',
+        text:
+          lang === 'ar'
+            ? 'تم تعطيل قفل الموقع الجغرافي (GPS).'
+            : lang === 'en'
+              ? 'Trusted GPS geofence disabled.'
+              : 'Verrouillage GPS désactivé.',
+      });
+      return;
+    }
+    setGpsProtBusy(true);
+    try {
+      const pos = await requestCurrentPosition();
+      if (!pos.ok) {
+        setGpsProtFeedback({
+          type: 'err',
+          text:
+            lang === 'ar'
+              ? 'يرجى السماح بصلاحية الموقع (GPS) لتثبيت موقعك الموثوق.'
+              : lang === 'en'
+                ? 'Please allow GPS location permission.'
+                : 'Veuillez autoriser le GPS.',
+        });
+        return;
+      }
+      const next: GuardConfig = {
+        ...guardCfg,
+        locationLockEnabled: true,
+        homeLat: pos.lat,
+        homeLng: pos.lng,
+      };
+      saveGuardConfig(next);
+      writeSessionUnlockProof(next);
+      emitGuardConfigUpdated();
+      setGuardCfg(next);
+      setGpsProtFeedback({
+        type: 'ok',
+        text:
+          lang === 'ar'
+            ? 'تم تفعيل وتثبيت الموقع الجغرافي الموثوق (GPS) ✓'
+            : lang === 'en'
+              ? 'Trusted GPS location pinned ✓'
+              : 'Position GPS de confiance activée ✓',
+      });
+    } finally {
+      setGpsProtBusy(false);
+    }
+  };
+
+  const activeProtMode = guardCfg.enabled ? guardCfg.protectionMode : null;
+  const vaultPinActive = hasAppPin(guardCfg);
+  const barcodeActive = Boolean(guardCfg.barcodeEnabled && guardCfg.barcodeHash);
+  const bioActive = Boolean(guardCfg.biometricCredId);
+  const gpsActive = Boolean(guardCfg.locationLockEnabled);
+
+  const protectionModesAndExtrasSection = (
+    <div className="space-y-2.5 pt-1">
+      {/* 3 Protection Mode Selection Cards */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-bold text-slate-700">
+          {lang === 'ar'
+            ? 'اختر نظام الحماية (3 أوضاع)'
+            : lang === 'en'
+              ? 'Choose protection mode (3 modes)'
+              : 'Choisir le mode de protection (3 modes)'}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {/* Card 1: Junior Mode */}
+          <button
+            type="button"
+            disabled={modeBusy}
+            onClick={() => void handleSelectProtectionMode('guard_code')}
+            className={`p-2.5 rounded-xl border-2 text-start transition-all cursor-pointer disabled:opacity-50 ${
+              activeProtMode === 'guard_code'
+                ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                : 'bg-white text-slate-800 border-slate-200 hover:border-emerald-400'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 font-bold text-[11.5px]">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {lang === 'ar' ? 'مود جينيور' : lang === 'en' ? 'Junior Mode' : 'Mode Junior'}
+              </span>
+            </div>
+            <p
+              className={`text-[10px] mt-1 leading-snug ${
+                activeProtMode === 'guard_code' ? 'text-emerald-50' : 'text-slate-500'
+              }`}
+            >
+              {lang === 'ar'
+                ? 'جميع الكودات + المثلث + قفل تلقائي كل 10 دقائق'
+                : lang === 'en'
+                  ? 'All codes + slider + 10-min auto-lock'
+                  : 'Tous codes + curseur + verrou 10 min'}
+            </p>
+          </button>
+
+          {/* Card 2: Senior Mode */}
+          <button
+            type="button"
+            disabled={modeBusy}
+            onClick={() => void handleSelectProtectionMode('guard_biometric')}
+            className={`p-2.5 rounded-xl border-2 text-start transition-all cursor-pointer disabled:opacity-50 ${
+              activeProtMode === 'guard_biometric'
+                ? 'bg-teal-700 text-white border-teal-800 shadow-sm'
+                : 'bg-white text-slate-800 border-slate-200 hover:border-teal-400'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 font-bold text-[11.5px]">
+              <Fingerprint className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {lang === 'ar' ? 'مود سينيور' : lang === 'en' ? 'Senior Mode' : 'Mode Senior'}
+              </span>
+            </div>
+            <p
+              className={`text-[10px] mt-1 leading-snug ${
+                activeProtMode === 'guard_biometric' ? 'text-teal-50' : 'text-slate-500'
+              }`}
+            >
+              {lang === 'ar'
+                ? 'وضع مريح دائم + البصمة (إن وُجدت) + المثلث'
+                : lang === 'en'
+                  ? 'Keep open + biometric (if supported) + slider'
+                  : 'Ouvert continu + biométrie + curseur'}
+            </p>
+          </button>
+
+          {/* Card 3: App Code Only Mode */}
+          <button
+            type="button"
+            disabled={modeBusy}
+            onClick={() => void handleSelectProtectionMode('app_code_only')}
+            className={`p-2.5 rounded-xl border-2 text-start transition-all cursor-pointer disabled:opacity-50 ${
+              activeProtMode === 'app_code_only'
+                ? 'bg-indigo-700 text-white border-indigo-800 shadow-sm'
+                : 'bg-white text-slate-800 border-slate-200 hover:border-indigo-400'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 font-bold text-[11.5px]">
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {lang === 'ar' ? 'مود كود التطبيق' : lang === 'en' ? 'App PIN Mode' : 'Code App'}
+              </span>
+            </div>
+            <p
+              className={`text-[10px] mt-1 leading-snug ${
+                activeProtMode === 'app_code_only' ? 'text-indigo-50' : 'text-slate-500'
+              }`}
+            >
+              {lang === 'ar'
+                ? 'الكود الشخصي (4 أرقام) فقط بدون كودات إضافية'
+                : lang === 'en'
+                  ? '4-digit personal PIN only, no extra codes'
+                  : 'Code personnel (4 chiffres) uniquement'}
+            </p>
+          </button>
+        </div>
+        {modeFeedback && (
+          <p
+            className={`text-[10.5px] font-semibold ${
+              modeFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+            }`}
+          >
+            {modeFeedback.text}
+          </p>
+        )}
+      </div>
+
+      {/* Collapsible Extra Protection Section (NO nested <form>) */}
+      <div className="rounded-xl border border-slate-300 bg-slate-50/70 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setExtraProtOpen((prev) => !prev)}
+          className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-start bg-white hover:bg-slate-50 transition-colors cursor-pointer"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="text-[11.5px] font-bold text-slate-900 truncate">
+              {lang === 'ar'
+                ? 'خيارات الحماية الإضافية (PIN · كود بار · بصمة · GPS)'
+                : lang === 'en'
+                  ? 'Extra Protection Options (PIN · Barcode · Biometric · GPS)'
+                  : 'Options de protection (PIN · Code-barres · Biométrie · GPS)'}
+            </div>
+            <div className="flex flex-wrap items-center gap-1 text-[9.5px] font-bold">
+              <span
+                className={`px-1.5 py-0.5 rounded ${
+                  vaultPinActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                PIN {vaultPinActive ? '✓' : '—'}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded ${
+                  barcodeActive ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                QR {barcodeActive ? '✓' : '—'}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded ${
+                  bioActive ? 'bg-teal-100 text-teal-800' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {lang === 'ar' ? 'بصمة' : 'Bio'} {bioActive ? '✓' : '—'}
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded ${
+                  gpsActive ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                GPS {gpsActive ? '✓' : '—'}
+              </span>
+            </div>
+          </div>
+          {extraProtOpen ? (
+            <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+          )}
+        </button>
+
+        {extraProtOpen && (
+          <div className="p-2.5 space-y-2.5 border-t border-slate-200">
+            {/* 1. 4-digit Vault PIN (div + button type="button", no form) */}
+            <div className="p-2.5 rounded-xl border border-slate-200 bg-white space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                  <KeyRound className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'رمز القفل الشخصي للتطبيق (Vault PIN - 4 أرقام)'
+                      : lang === 'en'
+                        ? 'App Lock PIN (Vault PIN - 4 digits)'
+                        : 'Code PIN de l’application (4 chiffres)'}
+                  </span>
+                </span>
+                <span
+                  className={`text-[10px] font-bold ${
+                    vaultPinActive ? 'text-emerald-700' : 'text-slate-400'
+                  }`}
+                >
+                  {vaultPinActive
+                    ? lang === 'ar'
+                      ? 'مفعّل ✓'
+                      : 'Active ✓'
+                    : lang === 'ar'
+                      ? 'غير محدد'
+                      : 'Off'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={vaultPinInput}
+                  onChange={(e) => setVaultPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder={lang === 'ar' ? '4 أرقام' : '4 digits'}
+                  className="h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-300 text-center font-mono text-xs tracking-widest outline-none focus:bg-white focus:border-indigo-500"
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={vaultPinConfirm}
+                  onChange={(e) => setVaultPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder={lang === 'ar' ? 'تأكيد (اختياري)' : 'Confirm'}
+                  className="h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-300 text-center font-mono text-xs tracking-widest outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSaveVaultPin()}
+                  className="flex-1 h-8 px-2.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  {vaultPinActive
+                    ? lang === 'ar'
+                      ? 'تغيير PIN'
+                      : lang === 'en'
+                        ? 'Change PIN'
+                        : 'Modifier'
+                    : lang === 'ar'
+                      ? 'حفظ PIN'
+                      : lang === 'en'
+                        ? 'Save PIN'
+                        : 'Enregistrer'}
+                </button>
+                {vaultPinActive && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveVaultPin}
+                    className="h-8 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'إزالة' : lang === 'en' ? 'Remove' : 'Retirer'}
+                  </button>
+                )}
+              </div>
+              {vaultPinFeedback && (
+                <p
+                  className={`text-[10.5px] font-semibold ${
+                    vaultPinFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {vaultPinFeedback.text}
+                </p>
+              )}
+            </div>
+
+            {/* 2. Barcode / QR Pass (compact mode) */}
+            <BarcodePassCard
+              lang={lang}
+              userEmail={authUser?.email || profile?.email || ''}
+              compact
+              onConfigChanged={(next) => setGuardCfg(next)}
+            />
+
+            {/* 3. Device Biometric Credential */}
+            <div className="p-2.5 rounded-xl border border-teal-200 bg-teal-50/40 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                  <Fingerprint className="w-4 h-4 text-teal-700 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'البصمة البيومترية للجهاز'
+                      : lang === 'en'
+                        ? 'Device Biometric'
+                        : 'Empreinte biométrique'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={bioBusy}
+                  onClick={() => void handleToggleBiometric()}
+                  className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border cursor-pointer disabled:opacity-50 ${
+                    bioActive
+                      ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                      : 'bg-teal-700 text-white border-teal-800 hover:bg-teal-800'
+                  }`}
+                >
+                  {bioBusy
+                    ? '...'
+                    : bioActive
+                      ? lang === 'ar'
+                        ? 'إلغاء الربط'
+                        : lang === 'en'
+                          ? 'Unlink'
+                          : 'Délier'
+                      : lang === 'ar'
+                        ? 'تفعيل البصمة'
+                        : lang === 'en'
+                          ? 'Enable'
+                          : 'Activer'}
+                </button>
+              </div>
+              {bioFeedback && (
+                <p
+                  className={`text-[10.5px] font-semibold ${
+                    bioFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {bioFeedback.text}
+                </p>
+              )}
+            </div>
+
+            {/* 4. Trusted GPS Geofence */}
+            <div className="p-2.5 rounded-xl border border-rose-200 bg-rose-50/40 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-950">
+                  <MapPin className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'الموقع الجغرافي الموثوق (GPS)'
+                      : lang === 'en'
+                        ? 'Trusted GPS Geofence'
+                        : 'Zone GPS de confiance'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={gpsProtBusy}
+                  onClick={() => void handleToggleGpsGeofence()}
+                  className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border cursor-pointer disabled:opacity-50 ${
+                    gpsActive
+                      ? 'bg-rose-600 text-white border-rose-700 hover:bg-rose-700'
+                      : 'bg-slate-900 text-white border-slate-950 hover:bg-slate-800'
+                  }`}
+                >
+                  {gpsProtBusy
+                    ? '...'
+                    : gpsActive
+                      ? lang === 'ar'
+                        ? 'تعطيل GPS'
+                        : lang === 'en'
+                          ? 'Disable'
+                          : 'Désactiver'
+                      : lang === 'ar'
+                        ? 'تفعيل وتثبيت'
+                        : lang === 'en'
+                          ? 'Pin & Enable'
+                          : 'Activer'}
+                </button>
+              </div>
+              {gpsProtFeedback && (
+                <p
+                  className={`text-[10.5px] font-semibold ${
+                    gpsProtFeedback.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {gpsProtFeedback.text}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   const legalWarningBox = (
     <div className="p-2.5 rounded-lg border border-amber-300 bg-amber-50 text-[10.5px] sm:text-[11px] leading-snug text-amber-950">
@@ -1517,6 +2160,7 @@ export function AuthProfileCard({
               {guardPinFeedback.text}
             </p>
           )}
+          {protectionModesAndExtrasSection}
         </div>
       )}
 
@@ -1731,6 +2375,7 @@ export function AuthProfileCard({
                   {guardPinOrder === 'at_hash' ? '#' : '@'}
                 </span>
               </div>
+              {protectionModesAndExtrasSection}
             </div>
           </div>
 

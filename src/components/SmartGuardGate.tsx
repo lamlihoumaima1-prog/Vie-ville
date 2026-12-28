@@ -24,36 +24,49 @@ import {
 import { reauthenticateWithPopup, signInWithPopup } from "firebase/auth";
 import { auth, googleProvider } from "../firebase";
 import {
+  GUARD_DISABLE_EVENT,
+  GUARD_FORCE_RELOCK_EVENT,
+  GUARD_LOCK_NOW_EVENT,
+  GUARD_OPEN_SETTINGS_EVENT,
   GUARD_PIN_UPDATED_EVENT,
+  GUARD_STATE_SYNC_EVENT,
+  GUARD_TOGGLE_PERSISTENCE_EVENT,
   OPEN_PROFILE_EVENT,
   STORAGE_CONFIG_KEY,
   STORAGE_LOCK_DEADLINE_KEY,
+  TIMED_LOCK_DURATION_MS,
+  TIMED_LOCK_SECONDS,
   clearSessionUnlockProof,
   extractPostalDigits,
   formatPersonalCode,
+  generateBarcodeToken,
+  hasAppPin,
   hasRegisteredPersonalPin,
   hasValidSessionUnlockProof,
+  isAnyProtectionEnabled,
   isGuardConfigTampered,
   loadGuardConfig,
+  registerBiometric,
+  requestCurrentPosition,
+  saveAppPin,
+  saveBarcodePass,
   saveGuardConfig,
   sha256Hex,
   timingSafeEqualHex,
+  verifyAppPin,
+  verifyBarcodePass,
+  verifyBiometric,
+  verifyWithinSafeZone,
   writeSessionUnlockProof,
+  type BiometricResult,
   type GuardConfig,
   type GuardLang,
   type GuardMode,
+  type GuardStateSnapshot,
   type PinSymbolOrder,
   type TimeoutSeconds,
   type UnlockPersistenceMode,
 } from "../utils/smartGuardPin";
-
-type BiometricResult =
-  | { ok: true }
-  | { ok: false; reason: "unsupported" | "not_registered" | "blocked" | "cancelled" | "error" };
-
-type LocationResult =
-  | { ok: true }
-  | { ok: false; reason: "unsupported" | "denied" | "timeout" | "outside" | "error" };
 
 type GuardWizardStep = "guard_shield" | "choice" | "duration_setup" | "verify" | "active_done";
 type VerifyTarget = "unlock_app" | "wizard_activate" | "guard_shield";
@@ -89,164 +102,6 @@ function formatCountdownMmSs(totalSeconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function base64UrlToBytes(b64u: string): Uint8Array<ArrayBuffer> {
-  const padded = b64u
-    .replace(/-/g, "+")
-    .replace(/_/g, "/")
-    .padEnd(Math.ceil(b64u.length / 4) * 4, "=");
-  const binary = atob(padded);
-  const buffer = new ArrayBuffer(binary.length);
-  const out = new Uint8Array(buffer);
-  for (let i = 0; i < binary.length; i += 1) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-function isBiometricSupported(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.PublicKeyCredential !== "undefined" &&
-    typeof navigator !== "undefined" &&
-    Boolean(navigator.credentials) &&
-    typeof navigator.credentials.create === "function" &&
-    typeof navigator.credentials.get === "function"
-  );
-}
-
-function classifyBiometricError(err: unknown): "blocked" | "cancelled" | "error" {
-  if (err && typeof err === "object") {
-    const e = err as { name?: string; message?: string };
-    const msg = (e.message || "").toLowerCase();
-    if (
-      e.name === "SecurityError" ||
-      msg.includes("permissions policy") ||
-      msg.includes("feature is not enabled") ||
-      msg.includes("not allowed in this document")
-    ) {
-      return "blocked";
-    }
-    if (e.name === "NotAllowedError" || e.name === "AbortError") {
-      return "cancelled";
-    }
-  }
-  return "error";
-}
-
-async function registerBiometric(
-  displayName: string,
-  rpName: string
-): Promise<{ ok: true; credId: string } | Exclude<BiometricResult, { ok: true }>> {
-  if (!isBiometricSupported()) {
-    return { ok: false, reason: "unsupported" };
-  }
-  try {
-    const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-    if (!available) return { ok: false, reason: "unsupported" };
-    const challenge = crypto.getRandomValues(new Uint8Array(32));
-    const userId = crypto.getRandomValues(new Uint8Array(16));
-    const safeName = displayName.trim() || "User";
-    const credential = (await navigator.credentials.create({
-      publicKey: {
-        challenge: challenge as BufferSource,
-        rp: { name: rpName },
-        user: {
-          id: userId as BufferSource,
-          name: safeName,
-          displayName: safeName,
-        },
-        pubKeyCredParams: [
-          { type: "public-key", alg: -7 },
-          { type: "public-key", alg: -257 },
-        ],
-        authenticatorSelection: {
-          authenticatorAttachment: "platform",
-          userVerification: "required",
-          residentKey: "preferred",
-        },
-        timeout: 60000,
-        attestation: "none",
-      },
-    })) as PublicKeyCredential | null;
-    if (!credential) return { ok: false, reason: "cancelled" };
-    return { ok: true, credId: bytesToBase64Url(new Uint8Array(credential.rawId)) };
-  } catch (err) {
-    return { ok: false, reason: classifyBiometricError(err) };
-  }
-}
-
-async function verifyBiometric(storedCredId?: string): Promise<BiometricResult> {
-  if (!isBiometricSupported()) return { ok: false, reason: "unsupported" };
-  if (!storedCredId) return { ok: false, reason: "not_registered" };
-  try {
-    const challenge = crypto.getRandomValues(new Uint8Array(32));
-    const credBytes = base64UrlToBytes(storedCredId);
-    const assertion = (await navigator.credentials.get({
-      publicKey: {
-        challenge: challenge as BufferSource,
-        allowCredentials: [{ type: "public-key", id: credBytes as BufferSource }],
-        userVerification: "required",
-        timeout: 60000,
-      },
-    })) as PublicKeyCredential | null;
-    if (!assertion) return { ok: false, reason: "cancelled" };
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, reason: classifyBiometricError(err) };
-  }
-}
-
-function haversineDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function requestCurrentPosition(
-  timeoutMs = 10000
-): Promise<
-  | { ok: true; lat: number; lng: number }
-  | { ok: false; reason: "unsupported" | "denied" | "timeout" | "error" }
-> {
-  if (typeof navigator === "undefined" || !navigator.geolocation) {
-    return Promise.resolve({ ok: false, reason: "unsupported" });
-  }
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ ok: true, lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) resolve({ ok: false, reason: "denied" });
-        else if (err.code === err.TIMEOUT) resolve({ ok: false, reason: "timeout" });
-        else resolve({ ok: false, reason: "error" });
-      },
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30000 }
-    );
-  });
-}
-
-async function verifyWithinSafeZone(
-  homeLat: number,
-  homeLng: number,
-  radiusMeters: number
-): Promise<LocationResult> {
-  const pos = await requestCurrentPosition();
-  if (!pos.ok) return pos;
-  const dist = haversineDistanceMeters(pos.lat, pos.lng, homeLat, homeLng);
-  return dist <= radiusMeters ? { ok: true } : { ok: false, reason: "outside" };
-}
 
 interface SlideTriangleUnlockProps {
   label: string;
@@ -499,10 +354,10 @@ export function SmartGuardGate({
       return false;
     }
     const initial = loadGuardConfig();
-    if (!initial.enabled) return true;
+    if (!isAnyProtectionEnabled(initial)) return true;
     try {
       if (!hasValidSessionUnlockProof(initial)) return false;
-      if ((initial.unlockPersistence ?? "keep_open") === "lock_2min") {
+      if (initial.enabled && (initial.unlockPersistence ?? "keep_open") === "lock_2min") {
         const rawDeadline = sessionStorage.getItem(STORAGE_LOCK_DEADLINE_KEY);
         const deadline = rawDeadline ? Number(rawDeadline) : 0;
         if (deadline > 0 && Date.now() >= deadline) {
@@ -566,6 +421,14 @@ export function SmartGuardGate({
   const [suspGoogleVerifiedEmail, setSuspGoogleVerifiedEmail] = useState<string>("");
   const [suspGoogleBusy, setSuspGoogleBusy] = useState<boolean>(false);
 
+  // Extra lock-screen states: Barcode pass + first-time App Code activation
+  const [barcodeInput, setBarcodeInput] = useState<string>("");
+  const [barcodeVerified, setBarcodeVerified] = useState<boolean>(false);
+  const [barcodeRecoverBusy, setBarcodeRecoverBusy] = useState<boolean>(false);
+  const [recoveredBarcode, setRecoveredBarcode] = useState<string>("");
+  const [firstTimePinDigits, setFirstTimePinDigits] = useState<string>("");
+  const [firstTimePinConfirm, setFirstTimePinConfirm] = useState<string>("");
+
   useEffect(() => {
     const syncFromStorage = () => {
       if (isGuardConfigTampered()) return;
@@ -576,6 +439,25 @@ export function SmartGuardGate({
     window.addEventListener(GUARD_PIN_UPDATED_EVENT, syncFromStorage);
     return () => window.removeEventListener(GUARD_PIN_UPDATED_EVENT, syncFromStorage);
   }, []);
+
+  // Broadcast live guard state snapshot to HeaderGuardControl
+  useEffect(() => {
+    const snapshot: GuardStateSnapshot = {
+      enabled: config.enabled,
+      unlocked,
+      mode: config.mode,
+      protectionMode:
+        config.protectionMode ?? (config.mode === "seniors" ? "guard_biometric" : "guard_code"),
+      unlockPersistence: config.unlockPersistence ?? "keep_open",
+      autoLockRemaining,
+      anyProtectionEnabled: isAnyProtectionEnabled(config),
+    };
+    try {
+      window.dispatchEvent(new CustomEvent(GUARD_STATE_SYNC_EVENT, { detail: snapshot }));
+    } catch {
+      // ignore
+    }
+  }, [config, unlocked, autoLockRemaining]);
 
   useEffect(() => {
     if (panelOpen && !isGuardConfigTampered()) {
@@ -704,7 +586,7 @@ export function SmartGuardGate({
         youngActive: "Mode jeunes actif.",
         afterCodeLockLabel: "Après ouverture du verrou",
         keepOpenOption: "Garder ouvert",
-        lockAfter2MinOption: "Verrouiller après 2 min",
+        lockAfter2MinOption: "Verrouiller après 10 min",
         pinnedOpenShort: "Ouvert fixe",
         showPin: "Afficher le code",
         hidePin: "Masquer le code",
@@ -714,13 +596,13 @@ export function SmartGuardGate({
         declineGuardBtn: "Ne pas utiliser le garde",
         declineGuardSub: "Garder l'application libre sans verrouillage",
         step2Title: "Choisissez le comportement après ouverture",
-        tempLockSub: "Verrouillage automatique après 2 minutes",
+        tempLockSub: "Verrouillage automatique après 10 minutes",
         keepOpenSub: "L'application reste ouverte en continu",
         proceedVerifyYoung: "Continuer (codes + triangle)",
         proceedVerifySeniors: "Continuer (empreinte + triangle)",
         backBtn: "Retour",
         guardNowActiveTitle: "Le garde est actif ✓",
-        guardNowActiveTemp: "Verrouillage temporaire : l'app se verrouillera dans 2 minutes.",
+        guardNowActiveTemp: "Verrouillage temporaire : l'app se verrouillera dans 10 minutes.",
         guardNowActiveKeep: "L'application reste ouverte jusqu'au verrouillage manuel.",
         returnToAppBtn: "Retour à l'application",
         slotLock: "Fermer",
@@ -728,7 +610,7 @@ export function SmartGuardGate({
         slotGuard: "Garde",
         guardShieldTitle: "Garde du garde du téléphone",
         guardShieldSub: "Vérifiez d'abord pour modifier ou désactiver le garde",
-        guardShieldUnlockKeepSub: "Vérifiez pour désactiver le verrouillage après 2 minutes",
+        guardShieldUnlockKeepSub: "Vérifiez pour désactiver le verrouillage après 10 minutes",
         guardShieldPassed: "Protection du garde déverrouillée ✓ Vous pouvez modifier ou désactiver.",
         tamperDetectedMsg: "Alerte anti-piratage : tentative de manipulation détectée — complétez la vérification complète.",
         bruteForceLocked: (secs: number) =>
@@ -818,7 +700,7 @@ export function SmartGuardGate({
         youngActive: "Young mode active.",
         afterCodeLockLabel: "After entering the code",
         keepOpenOption: "Keep app open",
-        lockAfter2MinOption: "Lock after 2 min",
+        lockAfter2MinOption: "Lock after 10 min",
         pinnedOpenShort: "Kept open",
         showPin: "Show PIN",
         hidePin: "Hide PIN",
@@ -828,13 +710,13 @@ export function SmartGuardGate({
         declineGuardBtn: "Do not use Guard",
         declineGuardSub: "Keep the app open without lock screen",
         step2Title: "Choose what happens after unlocking",
-        tempLockSub: "Auto-locks again after 2 minutes",
+        tempLockSub: "Auto-locks again after 10 minutes",
         keepOpenSub: "App stays open continuously",
         proceedVerifyYoung: "Continue (codes + triangle)",
         proceedVerifySeniors: "Continue (fingerprint + triangle)",
         backBtn: "Back",
         guardNowActiveTitle: "Phone Guard is active ✓",
-        guardNowActiveTemp: "Temporary lock active: app will re-lock in 2 minutes.",
+        guardNowActiveTemp: "Temporary lock active: app will re-lock in 10 minutes.",
         guardNowActiveKeep: "App stays open until you lock it manually.",
         returnToAppBtn: "Return to app",
         slotLock: "Lock",
@@ -842,7 +724,7 @@ export function SmartGuardGate({
         slotGuard: "Guard",
         guardShieldTitle: "Phone Guard Shield",
         guardShieldSub: "Verify first to modify or turn off Phone Guard",
-        guardShieldUnlockKeepSub: "Verify to turn off the 2-minute auto-lock timer",
+        guardShieldUnlockKeepSub: "Verify to turn off the 10-minute auto-lock timer",
         guardShieldPassed: "Guard shield verified ✓ You can now edit or turn off Guard.",
         tamperDetectedMsg: "Anti-tamper alert: unauthorized guard modification detected — complete full verification.",
         bruteForceLocked: (secs: number) =>
@@ -931,7 +813,7 @@ export function SmartGuardGate({
       youngActive: "تم تفعيل وضع الشباب.",
       afterCodeLockLabel: "خيار القفل بعد فتح التطبيق",
       keepOpenOption: "تثبيت: يبقى مفتوحاً",
-      lockAfter2MinOption: "يقفل بعد دقيقتين",
+      lockAfter2MinOption: "يقفل بعد 10 دقائق",
       pinnedOpenShort: "مفتوح دائماً",
       showPin: "إظهار الرقم السري",
       hidePin: "إخفاء الرقم السري",
@@ -940,14 +822,14 @@ export function SmartGuardGate({
       activateGuardSub: "اختيار مدة القفل ثم التحقق بالكود والمثلث",
       declineGuardBtn: "عدم استخدام الحارس (بدون قفل)",
       declineGuardSub: "ترك التطبيق بدون قفل",
-      step2Title: "اختر بين الإغلاق الوقتي أو تركه مفتوحاً",
-      tempLockSub: "يُقفل تلقائياً بعد دقيقتين",
+      step2Title: "اختر بين الإغلاق الوقتي (10 دقائق) أو تركه مفتوحاً",
+      tempLockSub: "يُقفل تلقائياً بعد 10 دقائق",
       keepOpenSub: "يبقى التطبيق مفتوحاً دائماً",
       proceedVerifyYoung: "متابعة لإدخال الكودات",
       proceedVerifySeniors: "متابعة للدخول بالبصمة",
       backBtn: "رجوع",
       guardNowActiveTitle: "الحارس نشط الآن ✓",
-      guardNowActiveTemp: "تم تفعيل الإغلاق الوقتي: سيُقفل التطبيق بعد دقيقتين.",
+      guardNowActiveTemp: "تم تفعيل الإغلاق الوقتي: سيُقفل التطبيق بعد 10 دقائق.",
       guardNowActiveKeep: "التطبيق مفتوح الآن بشكل مستمر.",
       returnToAppBtn: "العودة للتطبيق",
       slotLock: "إغلاق",
@@ -955,7 +837,7 @@ export function SmartGuardGate({
       slotGuard: "الحارس",
       guardShieldTitle: "حارس حارس الهاتف",
       guardShieldSub: "تحقّق أولاً قبل تعديل إعدادات الحارس أو إيقافه",
-      guardShieldUnlockKeepSub: "تحقّق لإلغاء الإغلاق الوقتي وإبقاء التطبيق مفتوحاً",
+      guardShieldUnlockKeepSub: "تحقّق لإلغاء الإغلاق الوقتي (10 دقائق) وإبقاء التطبيق مفتوحاً",
       guardShieldPassed: "تم فتح حارس الحارس ✓ يمكنك الآن التعديل أو الإيقاف.",
       tamperDetectedMsg: "تنبيه حارس الحارس: اشتباه في التلاعب أو الاختراق — أكمل التحقق الكامل للتحقيق.",
       bruteForceLocked: (secs: number) =>
@@ -1036,18 +918,26 @@ export function SmartGuardGate({
   const expectedPhoneDigits = (
     (panelOpen && wizardStep === "verify" ? setupPhone : config.phone) || effectivePhone
   ).replace(/\D/g, "");
+  const reqPhone = config.requirePhoneLast3 ?? true;
+  const reqPostal = config.requirePostalCode ?? true;
+  const reqInstant = config.requireInstantCode ?? true;
+  const reqPin = config.requirePersonalPin ?? true;
+  const reqSlider = config.requireSlider ?? true;
+  const isAppCodeOnly = config.protectionMode === "app_code_only";
+
   const firstTwoFilled =
-    boxPhone.length === 3 && expectedPostal.length > 0 && boxPostal.length >= expectedPostal.length;
+    (!reqPhone || boxPhone.length === 3) &&
+    (!reqPostal || (expectedPostal.length > 0 && boxPostal.length >= expectedPostal.length));
 
   useEffect(() => {
-    if (!inYoungVerify || isExpired) return;
+    if (!inYoungVerify || isExpired || !reqInstant) return;
     if (firstTwoFilled && !timerStartedRef.current) {
       timerStartedRef.current = true;
       setRandomCode(generateThreeDigitCode());
       setCountdown(config.timeoutSeconds);
       setTimerActive(true);
     }
-  }, [firstTwoFilled, inYoungVerify, config.timeoutSeconds, isExpired]);
+  }, [firstTwoFilled, inYoungVerify, config.timeoutSeconds, isExpired, reqInstant]);
 
   useEffect(() => {
     if (!timerActive || !inYoungVerify || isExpired) return;
@@ -1116,9 +1006,9 @@ export function SmartGuardGate({
     try {
       writeSessionUnlockProof(activeCfg ?? trustedConfigRef.current);
       if (unlockMode === "lock_2min") {
-        const deadline = Date.now() + 120_000;
+        const deadline = Date.now() + TIMED_LOCK_DURATION_MS;
         sessionStorage.setItem(STORAGE_LOCK_DEADLINE_KEY, String(deadline));
-        setAutoLockRemaining(120);
+        setAutoLockRemaining(TIMED_LOCK_SECONDS);
       } else {
         sessionStorage.removeItem(STORAGE_LOCK_DEADLINE_KEY);
         setAutoLockRemaining(null);
@@ -1134,9 +1024,9 @@ export function SmartGuardGate({
     setWizardStep("choice");
     if (unlockMode === "lock_2min") {
       try {
-        const deadline = Date.now() + 120_000;
+        const deadline = Date.now() + TIMED_LOCK_DURATION_MS;
         sessionStorage.setItem(STORAGE_LOCK_DEADLINE_KEY, String(deadline));
-        setAutoLockRemaining(120);
+        setAutoLockRemaining(TIMED_LOCK_SECONDS);
       } catch {
         // ignore
       }
@@ -1144,13 +1034,17 @@ export function SmartGuardGate({
   };
 
   const lockNow = () => {
-    if (!config.enabled) return;
+    const fresh = loadGuardConfig();
+    if (!isAnyProtectionEnabled(fresh)) return;
     trustedUnlockedRef.current = false;
     setUnlocked(false);
     setPanelOpen(false);
     setPostUnlockNotice(false);
     setBioBlockedInEnv(false);
     setAutoLockRemaining(null);
+    setBarcodeVerified(false);
+    setBarcodeInput("");
+    setRecoveredBarcode("");
     resetYoungBoxes();
     resetSuspicionFields();
     setMsg(null);
@@ -1162,9 +1056,9 @@ export function SmartGuardGate({
     if (config.enabled && unlocked) {
       try {
         if (mode === "lock_2min") {
-          const deadline = Date.now() + 120_000;
+          const deadline = Date.now() + TIMED_LOCK_DURATION_MS;
           sessionStorage.setItem(STORAGE_LOCK_DEADLINE_KEY, String(deadline));
-          setAutoLockRemaining(120);
+          setAutoLockRemaining(TIMED_LOCK_SECONDS);
         } else {
           sessionStorage.removeItem(STORAGE_LOCK_DEADLINE_KEY);
           setAutoLockRemaining(null);
@@ -1185,11 +1079,11 @@ export function SmartGuardGate({
       const raw = sessionStorage.getItem(STORAGE_LOCK_DEADLINE_KEY);
       deadline = raw ? Number(raw) : 0;
       if (!deadline || Number.isNaN(deadline)) {
-        deadline = Date.now() + 120_000;
+        deadline = Date.now() + TIMED_LOCK_DURATION_MS;
         sessionStorage.setItem(STORAGE_LOCK_DEADLINE_KEY, String(deadline));
       }
     } catch {
-      deadline = Date.now() + 120_000;
+      deadline = Date.now() + TIMED_LOCK_DURATION_MS;
     }
 
     const tick = () => {
@@ -1210,6 +1104,68 @@ export function SmartGuardGate({
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSignedIn, config.enabled, unlocked, unlockMode]);
+
+  // Listen to HeaderGuardControl events and force-relock signals
+  useEffect(() => {
+    const onOpenSettings = () => {
+      setMsg(null);
+      resetYoungBoxes();
+      if (trustedConfigRef.current.enabled) {
+        setShieldPurpose("open_settings");
+        setWizardStep("guard_shield");
+      } else {
+        setWizardStep("choice");
+      }
+      setPanelOpen(true);
+    };
+    const onLockNow = () => lockNow();
+    const onTogglePersistence = () => {
+      const cur = trustedConfigRef.current;
+      if (!cur.enabled) {
+        onOpenSettings();
+        return;
+      }
+      if ((cur.unlockPersistence ?? "keep_open") === "lock_2min") {
+        setMsg(null);
+        resetYoungBoxes();
+        setShieldPurpose("switch_keep_open");
+        setWizardStep("guard_shield");
+        setPanelOpen(true);
+      } else {
+        setUnlockPersistenceMode("lock_2min");
+      }
+    };
+    const onDisable = () => handleDisableGuard();
+    const onForceRelock = () => {
+      const fresh = loadGuardConfig();
+      trustedConfigRef.current = fresh;
+      setConfig(fresh);
+      if (isAnyProtectionEnabled(fresh)) {
+        clearSessionUnlockProof();
+        trustedUnlockedRef.current = false;
+        setUnlocked(false);
+        setPanelOpen(false);
+        setPostUnlockNotice(false);
+        setBarcodeVerified(false);
+        setBarcodeInput("");
+        resetYoungBoxes();
+        setMsg(null);
+      }
+    };
+    window.addEventListener(GUARD_OPEN_SETTINGS_EVENT, onOpenSettings);
+    window.addEventListener(GUARD_LOCK_NOW_EVENT, onLockNow);
+    window.addEventListener(GUARD_TOGGLE_PERSISTENCE_EVENT, onTogglePersistence);
+    window.addEventListener(GUARD_DISABLE_EVENT, onDisable);
+    window.addEventListener(GUARD_FORCE_RELOCK_EVENT, onForceRelock);
+    return () => {
+      window.removeEventListener(GUARD_OPEN_SETTINGS_EVENT, onOpenSettings);
+      window.removeEventListener(GUARD_LOCK_NOW_EVENT, onLockNow);
+      window.removeEventListener(GUARD_TOGGLE_PERSISTENCE_EVENT, onTogglePersistence);
+      window.removeEventListener(GUARD_DISABLE_EVENT, onDisable);
+      window.removeEventListener(GUARD_FORCE_RELOCK_EVENT, onForceRelock);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const checkSilentLocationIfNeeded = async (): Promise<boolean> => {
     if (!config.locationLockEnabled || config.homeLat == null || config.homeLng == null) {
@@ -1441,12 +1397,37 @@ export function SmartGuardGate({
     setBusy(true);
     try {
       const latestConfig = loadGuardConfig();
+      const usePhone = latestConfig.requirePhoneLast3 ?? true;
+      const usePostal = latestConfig.requirePostalCode ?? true;
+      const useInstant = latestConfig.requireInstantCode ?? true;
+      const usePin = latestConfig.requirePersonalPin ?? true;
       const last3 = expectedPhoneDigits.slice(-3);
-      if (boxPhone !== last3 || boxPostal.replace(/\D/g, "") !== expectedPostal) {
+
+      // Barcode verification check when enabled
+      if (latestConfig.barcodeEnabled && target === "unlock_app" && !barcodeVerified) {
+        const bcOk = await verifyBarcodePass(barcodeInput);
+        if (!bcOk) {
+          registerFailedAttempt(
+            lang === "ar"
+              ? "كود البار غير صحيح أو مفقود."
+              : lang === "en"
+                ? "Invalid or missing barcode pass."
+                : "Code-barres invalide ou manquant."
+          );
+          return;
+        }
+        setBarcodeVerified(true);
+      }
+
+      if (usePhone && boxPhone !== last3) {
         registerFailedAttempt(tx.wrongPhoneOrPostal);
         return;
       }
-      if (!randomCode || boxRandom !== randomCode) {
+      if (usePostal && boxPostal.replace(/\D/g, "") !== expectedPostal) {
+        registerFailedAttempt(tx.wrongPhoneOrPostal);
+        return;
+      }
+      if (useInstant && (!randomCode || boxRandom !== randomCode)) {
         registerFailedAttempt(tx.wrongInstant);
         return;
       }
@@ -1454,11 +1435,21 @@ export function SmartGuardGate({
         .trim()
         .toLowerCase();
       const targetPinHash = latestConfig.pinHash || config.pinHash;
-      const formattedPin = formatPersonalCode(boxPin.trim(), boxPinOrder);
-      const pinHash = await sha256Hex(`${last3}|${scopeEmail}|${formattedPin}`);
-      if (!timingSafeEqualHex(pinHash, targetPinHash)) {
-        registerFailedAttempt(tx.wrongPin);
-        return;
+
+      if (usePin) {
+        const appCodeOk = hasAppPin(latestConfig)
+          ? await verifyAppPin(boxPin.trim(), scopeEmail)
+          : false;
+        let personalOk = false;
+        if (!appCodeOk && targetPinHash) {
+          const formattedPin = formatPersonalCode(boxPin.trim(), boxPinOrder);
+          const pinHash = await sha256Hex(`${last3}|${scopeEmail}|${formattedPin}`);
+          personalOk = timingSafeEqualHex(pinHash, targetPinHash);
+        }
+        if (!appCodeOk && !personalOk) {
+          registerFailedAttempt(tx.wrongPin);
+          return;
+        }
       }
       const gpsOk = await checkSilentLocationIfNeeded();
       if (!gpsOk) return;
@@ -1722,11 +1713,213 @@ export function SmartGuardGate({
     );
   };
 
+  const handleRecoverLostBarcodeViaGoogle = async () => {
+    setMsg(null);
+    setBarcodeRecoverBusy(true);
+    try {
+      const cred = auth.currentUser
+        ? await reauthenticateWithPopup(auth.currentUser, googleProvider)
+        : await signInWithPopup(auth, googleProvider);
+      const signedEmail = (cred.user.email || "").trim().toLowerCase();
+      const expectedEmail = userEmail.trim().toLowerCase();
+      if (expectedEmail && signedEmail !== expectedEmail) {
+        registerFailedAttempt(tx.suspGoogleWrongAccount);
+        return;
+      }
+      const freshToken = generateBarcodeToken();
+      const updated = await saveBarcodePass(freshToken, true);
+      trustedConfigRef.current = updated;
+      setConfig(updated);
+      setBarcodeInput(freshToken);
+      setBarcodeVerified(true);
+      setRecoveredBarcode(freshToken);
+      setMsg({
+        type: "ok",
+        text:
+          lang === "ar"
+            ? "تم التحقق عبر Google وإعادة توليد كود بار جديد! احفظه الآن."
+            : lang === "en"
+              ? "Verified with Google & regenerated a new barcode! Save it now."
+              : "Vérifié avec Google et nouveau code-barres généré ! Sauvegardez-le.",
+      });
+    } catch {
+      setMsg({ type: "err", text: tx.suspGoogleFailed });
+    } finally {
+      setBarcodeRecoverBusy(false);
+    }
+  };
+
+  const handleFirstTimeAppPinActivate = async () => {
+    setMsg(null);
+    const d1 = firstTimePinDigits.replace(/\D/g, "").slice(0, 4);
+    const d2 = firstTimePinConfirm.replace(/\D/g, "").slice(0, 4);
+    if (d1.length !== 4 || d1 !== d2) {
+      setMsg({
+        type: "err",
+        text:
+          lang === "ar"
+            ? "أدخل 4 أرقام متطابقة في الخانتين لتفعيل كود التطبيق."
+            : lang === "en"
+              ? "Enter 4 matching digits in both fields to activate your app PIN."
+              : "Entrez 4 chiffres identiques pour activer le code de l’application.",
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await saveAppPin(d1, userEmail);
+      trustedConfigRef.current = updated;
+      setConfig(updated);
+      setFirstTimePinDigits("");
+      setFirstTimePinConfirm("");
+      markUnlocked(false, updated, false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyBarcodeOnlyUnlock = async () => {
+    setMsg(null);
+    if (lockoutRemaining > 0) {
+      setMsg({ type: "err", text: tx.bruteForceLocked(lockoutRemaining) });
+      return;
+    }
+    setBusy(true);
+    try {
+      if (config.barcodeEnabled && !barcodeVerified) {
+        const ok = await verifyBarcodePass(barcodeInput);
+        if (!ok) {
+          registerFailedAttempt(
+            lang === "ar"
+              ? "كود البار غير صحيح."
+              : lang === "en"
+                ? "Invalid barcode pass."
+                : "Code-barres invalide."
+          );
+          return;
+        }
+        setBarcodeVerified(true);
+      }
+      if (hasAppPin(config) && !config.enabled) {
+        const pinOk = await verifyAppPin(boxPin.trim(), userEmail);
+        if (!pinOk) {
+          registerFailedAttempt(tx.wrongPin);
+          return;
+        }
+      }
+      const gpsOk = await checkSilentLocationIfNeeded();
+      if (!gpsOk) return;
+      const updated = updateConfig({ failedAttempts: 0, lockoutUntil: 0 });
+      markUnlocked(false, updated, false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderBarcodeBlock = () => {
+    if (!config.barcodeEnabled) return null;
+    return (
+      <div className="p-3 rounded-xl bg-indigo-950/50 border border-indigo-500/40 space-y-2 text-start">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-indigo-200">
+            {lang === "ar"
+              ? "كود البار / QR"
+              : lang === "en"
+                ? "Barcode / QR Pass"
+                : "Code-barres / QR"}
+          </span>
+          {barcodeVerified && (
+            <span className="text-[10px] font-bold text-emerald-400">OK ✓</span>
+          )}
+        </div>
+        <input
+          type="text"
+          dir="ltr"
+          value={barcodeInput}
+          onChange={(e) => setBarcodeInput(e.target.value.toUpperCase())}
+          placeholder="VV-XXXX-XXXX-XXXX-XXXX"
+          className="w-full h-9 px-3 rounded-lg bg-slate-950 border border-slate-700 font-mono text-xs text-white focus:border-indigo-400 outline-none"
+        />
+        {recoveredBarcode && (
+          <div
+            dir="ltr"
+            className="p-2 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-center font-mono text-xs font-extrabold text-emerald-300 select-all"
+          >
+            {recoveredBarcode}
+          </div>
+        )}
+        <button
+          type="button"
+          disabled={barcodeRecoverBusy}
+          onClick={() => void handleRecoverLostBarcodeViaGoogle()}
+          className="w-full py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10.5px] font-bold text-indigo-200 cursor-pointer disabled:opacity-50"
+        >
+          {barcodeRecoverBusy
+            ? "..."
+            : lang === "ar"
+              ? "فقدت كود البار؟ استرجاع عبر Google وتوليد كود جديد"
+              : lang === "en"
+                ? "Lost barcode? Recover via Google & regenerate"
+                : "Code-barres perdu ? Récupérer via Google"}
+        </button>
+      </div>
+    );
+  };
+
   const renderVerificationBox = (modeToVerify: GuardMode, target: VerifyTarget) => {
+    // App Code Only mode with no PIN registered yet -> first-time activation right inside lock screen!
+    if (
+      target === "unlock_app" &&
+      isAppCodeOnly &&
+      !hasAppPin(config) &&
+      !hasRegisteredPersonalPin(config)
+    ) {
+      return (
+        <div className="space-y-3 py-1">
+          <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs text-amber-200 leading-snug">
+            {lang === "ar"
+              ? "لم تسجّل رمز التطبيق الشخصي (4 أرقام) بعد. يمكنك تفعيله الآن لأول مرة للدخول:"
+              : lang === "en"
+                ? "No 4-digit App PIN registered yet. Activate it now for the first time:"
+                : "Aucun code PIN à 4 chiffres enregistré. Activez-le maintenant :"}
+          </div>
+          <div className="space-y-2">
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={firstTimePinDigits}
+              onChange={(e) => setFirstTimePinDigits(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder={lang === "ar" ? "أدخل 4 أرقام جديدة" : "4 digits"}
+              className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-lg tracking-[0.4em] text-white"
+            />
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={firstTimePinConfirm}
+              onChange={(e) => setFirstTimePinConfirm(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder={lang === "ar" ? "أعد إدخال الأرقام الأربعة" : "Confirm 4 digits"}
+              className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-lg tracking-[0.4em] text-white"
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleFirstTimeAppPinActivate()}
+              className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+            >
+              {lang === "ar" ? "تفعيل الكود وفتح التطبيق" : lang === "en" ? "Activate PIN & Unlock" : "Activer & Ouvrir"}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     if (modeToVerify === "seniors") {
       return (
         <div className="space-y-3.5 text-center py-1">
           {renderSuspicionRecoveryBlock(target)}
+          {target === "unlock_app" && renderBarcodeBlock()}
           <div className="flex flex-col items-center gap-2 pb-1">
             <div className="w-16 h-16 rounded-2xl bg-emerald-600/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
               <Fingerprint className="w-9 h-9" />
@@ -1764,14 +1957,25 @@ export function SmartGuardGate({
               </div>
             </div>
           )}
-          <SlideTriangleUnlock
-            label={tx.slideTriangle}
-            doneLabel={tx.slideDone}
-            busy={busy}
-            accent="emerald"
-            icon={<Fingerprint className="w-5 h-5" />}
-            onComplete={() => void handleVerifySeniors(target)}
-          />
+          {reqSlider ? (
+            <SlideTriangleUnlock
+              label={tx.slideTriangle}
+              doneLabel={tx.slideDone}
+              busy={busy}
+              accent="emerald"
+              icon={<Fingerprint className="w-5 h-5" />}
+              onComplete={() => void handleVerifySeniors(target)}
+            />
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleVerifySeniors(target)}
+              className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+            >
+              {tx.unlock}
+            </button>
+          )}
           <div className="flex items-center justify-center gap-4 text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1">
               <Phone className="w-3.5 h-3.5 text-emerald-400" />
@@ -1798,71 +2002,80 @@ export function SmartGuardGate({
     return (
       <div className="space-y-2.5">
         {renderSuspicionRecoveryBlock(target)}
-        <div className="grid grid-cols-2 gap-2.5 [color-scheme:dark]">
-          <label className="block space-y-1">
-            <span className="text-[11px] text-slate-300">{tx.box1}</span>
-            <input
-              type="text"
-              name="guard_phone_last3"
-              autoComplete="off"
-              inputMode="numeric"
-              maxLength={3}
-              value={boxPhone}
-              onChange={(e) => setBoxPhone(e.target.value.replace(/\D/g, "").slice(0, 3))}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-base tracking-widest text-white"
-              placeholder="•••"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-[11px] text-slate-300">{tx.box2}</span>
-            <input
-              type="text"
-              name="guard_postal_box"
-              autoComplete="off"
-              inputMode="numeric"
-              maxLength={6}
-              value={boxPostal}
-              onChange={(e) => setBoxPostal(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-base tracking-widest text-white"
-              placeholder="•••••"
-            />
-          </label>
-        </div>
+        {target === "unlock_app" && renderBarcodeBlock()}
+        {(reqPhone || reqPostal) && (
+          <div className={`grid gap-2.5 [color-scheme:dark] ${reqPhone && reqPostal ? "grid-cols-2" : "grid-cols-1"}`}>
+            {reqPhone && (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-300">{tx.box1}</span>
+                <input
+                  type="text"
+                  name="guard_phone_last3"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  maxLength={3}
+                  value={boxPhone}
+                  onChange={(e) => setBoxPhone(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-base tracking-widest text-white"
+                  placeholder="•••"
+                />
+              </label>
+            )}
+            {reqPostal && (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-slate-300">{tx.box2}</span>
+                <input
+                  type="text"
+                  name="guard_postal_box"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={boxPostal}
+                  onChange={(e) => setBoxPostal(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-base tracking-widest text-white"
+                  placeholder="•••••"
+                />
+              </label>
+            )}
+          </div>
+        )}
 
         <div className="space-y-2.5 [color-scheme:dark]">
-          <div className="grid grid-cols-2 gap-2.5 items-end">
-            <div className="space-y-1">
-              <span className="block text-[11px] text-slate-300 truncate">{tx.box3}</span>
-              <div
-                className={`h-[42px] px-2.5 rounded-xl bg-slate-950 border flex items-center justify-between gap-1.5 ${
-                  firstTwoFilled && randomCode ? "border-emerald-500/50" : "border-slate-700 opacity-60"
-                }`}
-              >
-                <span className="font-mono text-base font-extrabold tracking-widest text-emerald-400">
-                  {firstTwoFilled && randomCode ? randomCode : "•••"}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-300 shrink-0">
-                  <Hourglass className="w-3 h-3" />
-                  {firstTwoFilled && randomCode ? `${countdown}s` : `${config.timeoutSeconds}s`}
-                </span>
+          {reqInstant && (
+            <div className="grid grid-cols-2 gap-2.5 items-end">
+              <div className="space-y-1">
+                <span className="block text-[11px] text-slate-300 truncate">{tx.box3}</span>
+                <div
+                  className={`h-[42px] px-2.5 rounded-xl bg-slate-950 border flex items-center justify-between gap-1.5 ${
+                    firstTwoFilled && randomCode ? "border-emerald-500/50" : "border-slate-700 opacity-60"
+                  }`}
+                >
+                  <span className="font-mono text-base font-extrabold tracking-widest text-emerald-400">
+                    {firstTwoFilled && randomCode ? randomCode : "•••"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-300 shrink-0">
+                    <Hourglass className="w-3 h-3" />
+                    {firstTwoFilled && randomCode ? `${countdown}s` : `${config.timeoutSeconds}s`}
+                  </span>
+                </div>
               </div>
+              <label className="block space-y-1">
+                <span className="block text-[11px] text-slate-300 truncate">{tx.box3}</span>
+                <input
+                  type="text"
+                  name="guard_instant_code"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  maxLength={3}
+                  disabled={!firstTwoFilled || isExpired}
+                  value={boxRandom}
+                  onChange={(e) => setBoxRandom(e.target.value.replace(/\D/g, "").slice(0, 3))}
+                  className="w-full h-[42px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-base tracking-widest text-white disabled:opacity-40"
+                  placeholder="•••"
+                />
+              </label>
             </div>
-            <label className="block space-y-1">
-              <span className="block text-[11px] text-slate-300 truncate">{tx.box3}</span>
-              <input
-                type="text"
-                name="guard_instant_code"
-                autoComplete="off"
-                inputMode="numeric"
-                maxLength={3}
-                disabled={!firstTwoFilled || isExpired}
-                value={boxRandom}
-                onChange={(e) => setBoxRandom(e.target.value.replace(/\D/g, "").slice(0, 3))}
-                className="w-full h-[42px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-base tracking-widest text-white disabled:opacity-40"
-                placeholder="•••"
-              />
-            </label>
-          </div>
+          )}
 
           {isExpired && (
             <button
@@ -1874,73 +2087,89 @@ export function SmartGuardGate({
               <span>{tx.restart}</span>
             </button>
           )}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] text-slate-300">{tx.box4}</span>
-            <div dir="ltr" className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={isExpired}
-                onClick={() => setBoxPinOrder("at_hash")}
-                className={`py-1.5 rounded-lg font-mono text-xs font-bold border transition-colors cursor-pointer disabled:opacity-40 ${
-                  boxPinOrder === "at_hash"
-                    ? "bg-emerald-600 text-white border-emerald-400"
-                    : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
-                }`}
-              >
-                @ •••• #
-              </button>
-              <button
-                type="button"
-                disabled={isExpired}
-                onClick={() => setBoxPinOrder("hash_at")}
-                className={`py-1.5 rounded-lg font-mono text-xs font-bold border transition-colors cursor-pointer disabled:opacity-40 ${
-                  boxPinOrder === "hash_at"
-                    ? "bg-emerald-600 text-white border-emerald-400"
-                    : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
-                }`}
-              >
-                # •••• @
-              </button>
-            </div>
-            <div
-              dir="ltr"
-              className="flex items-center rounded-xl bg-slate-950 border border-slate-700 overflow-hidden"
-            >
-              <span className="px-3.5 py-2 font-mono text-base font-extrabold text-amber-300 bg-slate-900 border-r border-slate-700 shrink-0">
-                {boxPinOrder === "at_hash" ? "@" : "#"}
+          {reqPin && (
+            <div className="space-y-1.5">
+              <span className="block text-[11px] text-slate-300">
+                {isAppCodeOnly
+                  ? lang === "ar"
+                    ? "كود التطبيق الشخصي (4 أرقام)"
+                    : lang === "en"
+                      ? "Personal App PIN (4 digits)"
+                      : "Code personnel de l’app (4 chiffres)"
+                  : tx.box4}
               </span>
-              <input
-                type="text"
-                name="guard_personal_pin"
-                autoComplete="off"
-                inputMode="numeric"
-                maxLength={4}
-                disabled={isExpired}
-                value={boxPin}
-                onChange={(e) => setBoxPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                className={`flex-1 min-w-0 px-3 py-2 bg-transparent text-center font-mono text-base tracking-[0.35em] text-white disabled:opacity-40 focus:outline-none ${
-                  showBoxPin ? "" : "pin-mask-disc"
-                }`}
-                placeholder="••••"
-              />
-              <button
-                type="button"
-                disabled={isExpired}
-                onClick={() => setShowBoxPin((prev) => !prev)}
-                aria-label={showBoxPin ? tx.hidePin : tx.showPin}
-                title={showBoxPin ? tx.hidePin : tx.showPin}
-                className="px-2.5 py-2 text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
+              {!isAppCodeOnly && (
+                <div dir="ltr" className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isExpired}
+                    onClick={() => setBoxPinOrder("at_hash")}
+                    className={`py-1.5 rounded-lg font-mono text-xs font-bold border transition-colors cursor-pointer disabled:opacity-40 ${
+                      boxPinOrder === "at_hash"
+                        ? "bg-emerald-600 text-white border-emerald-400"
+                        : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
+                    }`}
+                  >
+                    @ •••• #
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExpired}
+                    onClick={() => setBoxPinOrder("hash_at")}
+                    className={`py-1.5 rounded-lg font-mono text-xs font-bold border transition-colors cursor-pointer disabled:opacity-40 ${
+                      boxPinOrder === "hash_at"
+                        ? "bg-emerald-600 text-white border-emerald-400"
+                        : "bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500"
+                    }`}
+                  >
+                    # •••• @
+                  </button>
+                </div>
+              )}
+              <div
+                dir="ltr"
+                className="flex items-center rounded-xl bg-slate-950 border border-slate-700 overflow-hidden"
               >
-                {showBoxPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-              <span className="px-3.5 py-2 font-mono text-base font-extrabold text-amber-300 bg-slate-900 border-l border-slate-700 shrink-0">
-                {boxPinOrder === "at_hash" ? "#" : "@"}
-              </span>
+                {!isAppCodeOnly && (
+                  <span className="px-3.5 py-2 font-mono text-base font-extrabold text-amber-300 bg-slate-900 border-r border-slate-700 shrink-0">
+                    {boxPinOrder === "at_hash" ? "@" : "#"}
+                  </span>
+                )}
+                <input
+                  type="text"
+                  name="guard_personal_pin"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  maxLength={4}
+                  disabled={isExpired}
+                  value={boxPin}
+                  onChange={(e) => setBoxPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  className={`flex-1 min-w-0 px-3 py-2 bg-transparent text-center font-mono text-base tracking-[0.35em] text-white disabled:opacity-40 focus:outline-none ${
+                    showBoxPin ? "" : "pin-mask-disc"
+                  }`}
+                  placeholder="••••"
+                />
+                <button
+                  type="button"
+                  disabled={isExpired}
+                  onClick={() => setShowBoxPin((prev) => !prev)}
+                  aria-label={showBoxPin ? tx.hidePin : tx.showPin}
+                  title={showBoxPin ? tx.hidePin : tx.showPin}
+                  className="px-2.5 py-2 text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
+                >
+                  {showBoxPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+                {!isAppCodeOnly && (
+                  <span className="px-3.5 py-2 font-mono text-base font-extrabold text-amber-300 bg-slate-900 border-l border-slate-700 shrink-0">
+                    {boxPinOrder === "at_hash" ? "#" : "@"}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Post-code lock mode choice: keep open vs lock after 2 minutes */}
+        {/* Post-code lock mode choice: keep open vs lock after 10 minutes */}
         {target !== "guard_shield" && (
           <div className="space-y-1 pt-0.5">
             <span className="block text-[11px] text-slate-300">{tx.afterCodeLockLabel}</span>
@@ -1981,21 +2210,34 @@ export function SmartGuardGate({
         )}
 
         <div className="pt-1">
-          <SlideTriangleUnlock
-            label={tx.slideTriangle}
-            doneLabel={tx.slideDone}
-            disabled={isExpired || lockoutRemaining > 0}
-            busy={busy}
-            accent={boxRandom.length === 3 && boxPin.length === 4 ? "emerald" : "amber"}
-            onComplete={() => void runVerifyYoung(target)}
-          />
+          {reqSlider ? (
+            <SlideTriangleUnlock
+              label={tx.slideTriangle}
+              doneLabel={tx.slideDone}
+              disabled={isExpired || lockoutRemaining > 0}
+              busy={busy}
+              accent={(!reqInstant || boxRandom.length === 3) && (!reqPin || boxPin.length === 4) ? "emerald" : "amber"}
+              onComplete={() => void runVerifyYoung(target)}
+            />
+          ) : (
+            <button
+              type="button"
+              disabled={busy || isExpired || lockoutRemaining > 0}
+              onClick={() => void runVerifyYoung(target)}
+              className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Unlock className="w-4 h-4" />
+              <span>{busy ? tx.slideDone : tx.unlock}</span>
+            </button>
+          )}
         </div>
       </div>
     );
   };
 
-  // Locked Gate Screen
-  if (config.enabled && !unlocked) {
+  // Locked Gate Screen (covers Guard enabled OR standalone App PIN / Barcode / GPS)
+  if (isAnyProtectionEnabled(config) && !unlocked) {
+    const standaloneOnly = !config.enabled;
     return (
       <div
         dir={isRtl ? "rtl" : "ltr"}
@@ -2013,7 +2255,21 @@ export function SmartGuardGate({
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-bold text-white truncate">{tx.guardTitle}</h1>
               <p className="text-[11px] sm:text-xs text-slate-400 truncate">
-                {config.mode === "seniors" ? tx.seniorsDesc : tx.youngDesc}
+                {standaloneOnly
+                  ? lang === "ar"
+                    ? "أكمل التحقق لفتح التطبيق"
+                    : lang === "en"
+                      ? "Verify to unlock the app"
+                      : "Vérifiez pour ouvrir l’application"
+                  : config.mode === "seniors"
+                    ? tx.seniorsDesc
+                    : isAppCodeOnly
+                      ? lang === "ar"
+                        ? "وضع كود التطبيق الشخصي"
+                        : lang === "en"
+                          ? "App PIN mode"
+                          : "Mode Code App"
+                      : tx.youngDesc}
               </p>
             </div>
           </div>
@@ -2032,7 +2288,42 @@ export function SmartGuardGate({
             </div>
           )}
 
-          {renderVerificationBox(config.mode, "unlock_app")}
+          {standaloneOnly ? (
+            <div className="space-y-3">
+              {renderBarcodeBlock()}
+              {hasAppPin(config) && (
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] text-slate-300">
+                    {lang === "ar"
+                      ? "رمز القفل الشخصي للتطبيق (4 أرقام)"
+                      : lang === "en"
+                        ? "App Lock PIN (4 digits)"
+                        : "Code PIN de l’app (4 chiffres)"}
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={boxPin}
+                    onChange={(e) => setBoxPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="••••"
+                    className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-center font-mono text-lg tracking-[0.4em] text-white"
+                  />
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleVerifyBarcodeOnlyUnlock()}
+                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>{tx.unlock}</span>
+              </button>
+            </div>
+          ) : (
+            renderVerificationBox(config.mode, "unlock_app")
+          )}
 
           {msg && (
             <div
@@ -2138,99 +2429,6 @@ export function SmartGuardGate({
         </div>
       )}
 
-      <div
-        dir={isRtl ? "rtl" : "ltr"}
-        className={`fixed bottom-4 ${isRtl ? "right-3" : "left-3"} z-40 max-w-[calc(100vw-4.5rem)]`}
-      >
-        <div
-          className={`grid grid-cols-4 items-stretch rounded-xl overflow-hidden border border-slate-700 bg-slate-900 shadow-lg divide-x ${
-            isRtl ? "divide-x-reverse" : ""
-          } divide-slate-700`}
-        >
-          <button
-            type="button"
-            onClick={lockNow}
-            title={tx.lockApp}
-            aria-label={tx.lockApp}
-            className="px-2 sm:px-2.5 h-10 bg-slate-900 hover:bg-slate-800 text-amber-300 text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span>{tx.slotLock}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (config.enabled) {
-                if (unlockMode === "lock_2min") {
-                  setMsg(null);
-                  resetYoungBoxes();
-                  setShieldPurpose("switch_keep_open");
-                  setWizardStep("guard_shield");
-                  setPanelOpen(true);
-                } else {
-                  setUnlockPersistenceMode("lock_2min");
-                }
-              } else {
-                setMsg(null);
-                resetYoungBoxes();
-                setWizardStep("choice");
-                setPanelOpen(true);
-              }
-            }}
-            title={config.enabled && unlockMode === "lock_2min" ? tx.keepOpenOption : tx.lockAfter2MinOption}
-            aria-label={config.enabled && unlockMode === "lock_2min" ? tx.lockAfter2MinOption : tx.keepOpenOption}
-            className={`px-2 sm:px-2.5 h-10 text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
-              config.enabled && unlockMode === "lock_2min"
-                ? "bg-amber-600 hover:bg-amber-500 text-white"
-                : "bg-slate-800 hover:bg-slate-700 text-emerald-300"
-            }`}
-          >
-            {config.enabled && unlockMode === "lock_2min" ? (
-              <>
-                <Timer className="w-3.5 h-3.5 shrink-0" />
-                <span className="font-mono">
-                  {formatCountdownMmSs(autoLockRemaining ?? 120)}
-                </span>
-              </>
-            ) : (
-              <>
-                <Unlock className="w-3.5 h-3.5 shrink-0" />
-                <span>{tx.slotOpen}</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMsg(null);
-              resetYoungBoxes();
-              if (config.enabled) {
-                setShieldPurpose("open_settings");
-                setWizardStep("guard_shield");
-              } else {
-                setWizardStep("choice");
-              }
-              setPanelOpen(true);
-            }}
-            title={tx.guardTitle}
-            aria-label={tx.guardTitle}
-            className="px-2 sm:px-2.5 h-10 bg-emerald-700 hover:bg-emerald-600 text-white text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>{tx.slotGuard}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDisableGuard}
-            title={lang === "ar" ? "ديزاكتيفي" : "Désactiver"}
-            aria-label={lang === "ar" ? "ديزاكتيفي" : "Désactiver"}
-            className="px-2 sm:px-2.5 h-10 bg-rose-700 hover:bg-rose-600 text-white text-[10.5px] font-bold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-          >
-            <Unlock className="w-3.5 h-3.5 shrink-0" />
-            <span>{lang === "ar" ? "ديزاكتيفي" : "Désactiver"}</span>
-          </button>
-        </div>
-      </div>
 
       {panelOpen && (
         <div
@@ -2463,6 +2661,102 @@ export function SmartGuardGate({
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Independent Yes / No Toggles for All 5 Smart Guard Conditions */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="text-xs font-bold text-slate-800">
+                    {lang === "ar"
+                      ? "تخصيص شروط الحارس الذكي (نعم / لا)"
+                      : lang === "en"
+                        ? "Customize Guard Conditions (Yes / No)"
+                        : "Conditions du garde (Oui / Non)"}
+                  </div>
+                  {(
+                    [
+                      {
+                        key: "requirePhoneLast3" as const,
+                        label:
+                          lang === "ar"
+                            ? "آخر 3 أرقام من الهاتف"
+                            : lang === "en"
+                              ? "Last 3 digits of phone"
+                              : "3 derniers chiffres du téléphone",
+                      },
+                      {
+                        key: "requirePostalCode" as const,
+                        label:
+                          lang === "ar"
+                            ? "الرمز البريدي"
+                            : lang === "en"
+                              ? "Postal code"
+                              : "Code postal",
+                      },
+                      {
+                        key: "requireInstantCode" as const,
+                        label:
+                          lang === "ar"
+                            ? "الكود اللحظي المتغير (3 أرقام)"
+                            : lang === "en"
+                              ? "Changing instant code (3 digits)"
+                              : "Code instantané (3 chiffres)",
+                      },
+                      {
+                        key: "requirePersonalPin" as const,
+                        label:
+                          lang === "ar"
+                            ? "الكود الشخصي 4 أرقام مع @/#"
+                            : lang === "en"
+                              ? "Personal 4-digit PIN with @/#"
+                              : "Code personnel 4 chiffres (@/#)",
+                      },
+                      {
+                        key: "requireSlider" as const,
+                        label:
+                          lang === "ar"
+                            ? "منزلق المثلث لفتح القفل"
+                            : lang === "en"
+                              ? "Triangle slider to unlock"
+                              : "Curseur triangle pour ouvrir",
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const active = config[item.key] ?? true;
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center justify-between gap-2 py-1 px-2 rounded-lg bg-white border border-slate-200"
+                      >
+                        <span className="text-[11px] font-semibold text-slate-700 truncate">
+                          {item.label}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => updateConfig({ [item.key]: true })}
+                            className={`px-2 py-0.5 rounded text-[10.5px] font-bold border cursor-pointer ${
+                              active
+                                ? "bg-emerald-600 text-white border-emerald-700"
+                                : "bg-slate-50 text-slate-500 border-slate-200"
+                            }`}
+                          >
+                            {lang === "ar" ? "نعم" : lang === "en" ? "Yes" : "Oui"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateConfig({ [item.key]: false })}
+                            className={`px-2 py-0.5 rounded text-[10.5px] font-bold border cursor-pointer ${
+                              !active
+                                ? "bg-rose-600 text-white border-rose-700"
+                                : "bg-slate-50 text-slate-500 border-slate-200"
+                            }`}
+                          >
+                            {lang === "ar" ? "لا" : lang === "en" ? "No" : "Non"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* GPS Safe Zone */}

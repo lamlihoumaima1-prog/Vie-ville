@@ -15,7 +15,6 @@ import {
 import {
   ALL_CITIES_VALUE,
   ALL_NEIGHBORHOODS_VALUE,
-  formatSiretDisplay,
   type CategoryDefinition,
   type Language,
   type LocalPost,
@@ -337,9 +336,9 @@ export function ProDirectoryPanel({
                             </div>
                             <div className="text-[11px] text-slate-600">{post.title}</div>
                             {post.siret && (
-                              <div className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-emerald-700 font-semibold">
+                              <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
                                 <ShieldCheck className="w-3 h-3 shrink-0" />
-                                <span>{formatSiretDisplay(post.siret)}</span>
+                                <span>{t.verifiedCompanyBadge}</span>
                               </div>
                             )}
                           </div>
@@ -472,9 +471,9 @@ export function ProDirectoryPanel({
                         {biz.name}
                       </h4>
                       {biz.siret && (
-                        <div className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums text-emerald-700 font-semibold">
+                        <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
                           <ShieldCheck className="w-3 h-3 shrink-0" />
-                          <span>{formatSiretDisplay(biz.siret)}</span>
+                          <span>{t.verifiedCompanyBadge}</span>
                         </div>
                       )}
                     </div>
